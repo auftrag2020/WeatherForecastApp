@@ -1,0 +1,179 @@
+package com.example.weatherforecast.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.weatherforecast.data.Condition
+import com.example.weatherforecast.data.DailyForecast
+import com.example.weatherforecast.data.Place
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
+import java.util.Locale
+import kotlin.math.roundToInt
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun WeatherScreen(
+    state: WeatherUiState,
+    onRefresh: () -> Unit,
+    onUseMyLocation: () -> Unit,
+    onChoosePlace: (Place) -> Unit,
+    onChangePlace: () -> Unit,
+) {
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(state.place?.name ?: "5-day forecast")
+                        Text(
+                            "Deutscher Wetterdienst",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+                actions = {
+                    TextButton(onClick = onChangePlace) { Text("Place") }
+                    TextButton(onClick = onRefresh, enabled = !state.loading) { Text("Refresh") }
+                },
+            )
+        },
+    ) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            when {
+                state.needsPlaceChoice -> PlacePicker(state.error, onUseMyLocation, onChoosePlace)
+                state.loading && state.days.isEmpty() -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                else -> ForecastList(state)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ForecastList(state: WeatherUiState) {
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (state.loading) item { Text("Updating…", style = MaterialTheme.typography.bodySmall) }
+        state.error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
+        items(state.days, key = { it.date.toString() }) { DayCard(it) }
+        item {
+            Text(
+                buildString {
+                    append("Source: Deutscher Wetterdienst (DWD) MOSMIX forecast via Bright Sky")
+                    state.stationName?.let { append(", station ").append(it) }
+                    append(".")
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DayCard(day: DailyForecast) {
+    Card(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(day.condition.emoji, fontSize = 40.sp)
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text(dayLabel(day.date), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(day.condition.label, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    buildString {
+                        append(String.format(Locale.getDefault(), "%.1f mm", day.precipitationMm))
+                        day.maxPrecipitationProbability?.let { append(" · $it% rain") }
+                        day.maxWindKmh?.let { append(" · wind ${it.roundToInt()} km/h") }
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(temp(day.maxTempC), style = MaterialTheme.typography.titleLarge)
+                Text(temp(day.minTempC), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlacePicker(message: String?, onUseMyLocation: () -> Unit, onChoosePlace: (Place) -> Unit) {
+    LazyColumn(contentPadding = PaddingValues(16.dp)) {
+        item {
+            Text(
+                message ?: "Allow location to see the forecast where you are, or pick a city.",
+                textAlign = TextAlign.Start,
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
+            TextButton(onClick = onUseMyLocation) { Text("Use my location") }
+            HorizontalDivider()
+        }
+        items(WeatherViewModel.CITIES, key = { it.name }) { place ->
+            Text(
+                place.name,
+                Modifier.fillMaxWidth().clickable { onChoosePlace(place) }.padding(vertical = 14.dp),
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            HorizontalDivider()
+        }
+    }
+}
+
+private fun temp(value: Double?): String = value?.let { "${it.roundToInt()}°" } ?: "–"
+
+private fun dayLabel(date: LocalDate, today: LocalDate = LocalDate.now()): String = when (date) {
+    today -> "Today"
+    today.plusDays(1) -> "Tomorrow"
+    else -> date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault()) +
+        ", " + date.format(DateTimeFormatter.ofPattern("d MMM", Locale.getDefault()))
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun WeatherScreenPreview() {
+    val today = LocalDate.now()
+    val sample = Condition.entries.filter { it != Condition.UNKNOWN }.take(5).mapIndexed { i, c ->
+        DailyForecast(today.plusDays(i.toLong()), 1.0 + i, 7.0 + i, i * 1.5, i * 20, 10.0 + i * 5, c)
+    }
+    MaterialTheme {
+        WeatherScreen(
+            WeatherUiState(place = Place("Berlin", 52.52, 13.40), days = sample, stationName = "BERLIN-TEMPELHOF"),
+            {}, {}, {}, {},
+        )
+    }
+}
