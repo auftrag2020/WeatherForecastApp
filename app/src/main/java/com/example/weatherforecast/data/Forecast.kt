@@ -1,0 +1,61 @@
+package com.example.weatherforecast.data
+
+import java.time.LocalDate
+import java.time.OffsetDateTime
+
+/** One hourly record as delivered by Bright Sky (DWD MOSMIX forecast or observation). */
+data class HourlyRecord(
+    val timestamp: OffsetDateTime,
+    val temperatureC: Double?,
+    val precipitationMm: Double?,
+    val precipitationProbability: Int?,
+    val windSpeedKmh: Double?,
+    val icon: String?,
+)
+
+/** Summary of one calendar day, built from that day's hourly records. */
+data class DailyForecast(
+    val date: LocalDate,
+    val minTempC: Double?,
+    val maxTempC: Double?,
+    val precipitationMm: Double,
+    val maxPrecipitationProbability: Int?,
+    val maxWindKmh: Double?,
+    val condition: Condition,
+)
+
+data class ForecastResult(
+    val days: List<DailyForecast>,
+    val stationName: String?,
+)
+
+/** Weather condition, derived from Bright Sky's `icon` field. */
+enum class Condition(val emoji: String, val label: String, val severity: Int) {
+    CLEAR("☀️", "Clear", 0),
+    PARTLY_CLOUDY("⛅", "Partly cloudy", 1),
+    CLOUDY("☁️", "Cloudy", 2),
+    WIND("💨", "Windy", 3),
+    FOG("🌫️", "Fog", 4),
+    RAIN("🌧️", "Rain", 5),
+    SLEET("🌨️", "Sleet", 6),
+    SNOW("❄️", "Snow", 7),
+    HAIL("🧊", "Hail", 8),
+    THUNDERSTORM("⛈️", "Thunderstorm", 9),
+    UNKNOWN("❔", "Unknown", -1);
+
+    companion object {
+        fun fromIcon(icon: String?): Condition = when (icon) {
+            "clear-day", "clear-night" -> CLEAR
+            "partly-cloudy-day", "partly-cloudy-night" -> PARTLY_CLOUDY
+            "cloudy" -> CLOUDY
+            "fog" -> FOG
+            "wind" -> WIND
+            "rain" -> RAIN
+            "sleet" -> SLEET
+            "snow" -> SNOW
+            "hail" -> HAIL
+            "thunderstorm" -> THUNDERSTORM
+            else -> UNKNOWN
+        }
+    }
+}
