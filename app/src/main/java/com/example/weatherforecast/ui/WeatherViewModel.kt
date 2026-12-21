@@ -21,7 +21,11 @@ data class WeatherUiState(
     val loading: Boolean = false,
     val error: String? = null,
     val needsPlaceChoice: Boolean = false,
-)
+    /** Day whose hour-by-hour forecast is open, or null for the 5-day list. */
+    val selectedDate: java.time.LocalDate? = null,
+) {
+    val selectedDay: DailyForecast? get() = days.firstOrNull { it.date == selectedDate }
+}
 
 class WeatherViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -67,7 +71,9 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         if (place == null) loadForCurrentLocation() else choosePlace(place)
     }
 
-    fun showPlaceChoice(show: Boolean) = _state.update { it.copy(needsPlaceChoice = show) }
+    fun showPlaceChoice(show: Boolean) = _state.update { it.copy(needsPlaceChoice = show, selectedDate = null) }
+
+    fun openDay(date: java.time.LocalDate?) = _state.update { it.copy(selectedDate = date) }
 
     private suspend fun fetch(place: Place) {
         _state.update { it.copy(place = place, loading = true, error = null, needsPlaceChoice = false) }

@@ -1,5 +1,6 @@
 package com.example.weatherforecast.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,6 +35,8 @@ import com.example.weatherforecast.data.Condition
 import com.example.weatherforecast.data.DailyForecast
 import com.example.weatherforecast.data.Place
 import java.time.LocalDate
+import java.time.ZonedDateTime
+import java.time.temporal.ChronoUnit
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
@@ -47,15 +50,21 @@ fun WeatherScreen(
     onUseMyLocation: () -> Unit,
     onChoosePlace: (Place) -> Unit,
     onChangePlace: () -> Unit,
+    onOpenDay: (LocalDate?) -> Unit,
 ) {
+    val openDay = state.selectedDay.takeIf { !state.needsPlaceChoice }
+    BackHandler(enabled = openDay != null) { onOpenDay(null) }
     Scaffold(
         topBar = {
             TopAppBar(
+                navigationIcon = {
+                    if (openDay != null) TextButton(onClick = { onOpenDay(null) }) { Text("‹ Back") }
+                },
                 title = {
                     Column {
                         Text(state.place?.name ?: "5-day forecast")
                         Text(
-                            "Deutscher Wetterdienst",
+                            openDay?.let { dayLabel(it.date) + " · hour by hour" } ?: "Deutscher Wetterdienst",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -72,21 +81,22 @@ fun WeatherScreen(
             when {
                 state.needsPlaceChoice -> PlacePicker(state.error, onUseMyLocation, onChoosePlace)
                 state.loading && state.days.isEmpty() -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                else -> ForecastList(state)
+                openDay != null -> HourlyList(openDay)
+                else -> ForecastList(state, onOpenDay)
             }
         }
     }
 }
 
 @Composable
-private fun ForecastList(state: WeatherUiState) {
+private fun ForecastList(state: WeatherUiState, onOpenDay: (LocalDate) -> Unit) {
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (state.loading) item { Text("Updating…", style = MaterialTheme.typography.bodySmall) }
         state.error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
-        items(state.days, key = { it.date.toString() }) { DayCard(it) }
+        items(state.days, key = { it.date.toString() }) { day -> DayCard(day) { onOpenDay(day.date) } }
         item {
             Text(
                 buildString {
@@ -102,8 +112,8 @@ private fun ForecastList(state: WeatherUiState) {
 }
 
 @Composable
-private fun DayCard(day: DailyForecast) {
-    Card(Modifier.fillMaxWidth()) {
+private fun DayCard(day: DailyForecast, onClick: () -> Unit) {
+    Card(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
         Row(
             Modifier.padding(16.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -112,7 +122,7 @@ private fun DayCard(day: DailyForecast) {
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
                 Text(dayLabel(day.date), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text(day.condition.label, style = MaterialTheme.typography.bodyMedium)
+                Text(day.condition.label + "  ·  tap for hours", style = MaterialTheme.typography.bodyMedium)
                 Text(
                     buildString {
                         append(String.format(Locale.getDefault(), "%.1f mm", day.precipitationMm))
@@ -127,6 +137,45 @@ private fun DayCard(day: DailyForecast) {
                 Text(temp(day.maxTempC), style = MaterialTheme.typography.titleLarge)
                 Text(temp(day.minTempC), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+        }
+    }
+}
+
+@Composable
+private fun HourlyList(day: DailyForecast, now: ZonedDateTime = ZonedDateTime.now()) {
+    val zone = now.zone
+    // For today, start at the current hour instead of showing hours that have already passed.
+    val hours = day.hours.filter {
+        day.date != now.toLocalDate() || !it.timestamp.atZoneSameInstant(zone).isBefore(now.truncatedTo(ChronoUnit.HOURS))
+    }.ifEmpty { day.hours }
+    val timeFormat = DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
+    LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+        items(hours, key = { it.timestamp.toString() }) { hour ->
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    hour.timestamp.atZoneSameInstant(zone).format(timeFormat),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.width(64.dp),
+                )
+                Text(Condition.hourEmoji(hour.icon), fontSize = 26.sp, modifier = Modifier.width(48.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(Condition.fromIcon(hour.icon).label, style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        buildString {
+                            append(String.format(Locale.getDefault(), "%.1f mm", hour.precipitationMm ?: 0.0))
+                            hour.precipitationProbability?.let { append(" · $it% rain") }
+                            hour.windSpeedKmh?.let { append(" · ${it.roundToInt()} km/h") }
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(temp(hour.temperatureC), style = MaterialTheme.typography.titleLarge)
+            }
+            HorizontalDivider()
         }
     }
 }
@@ -173,7 +222,7 @@ private fun WeatherScreenPreview() {
     MaterialTheme {
         WeatherScreen(
             WeatherUiState(place = Place("Berlin", 52.52, 13.40), days = sample, stationName = "BERLIN-TEMPELHOF"),
-            {}, {}, {}, {},
+            {}, {}, {}, {}, {},
         )
     }
 }
