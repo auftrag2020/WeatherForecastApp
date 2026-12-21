@@ -58,6 +58,7 @@ object BrightSkyParser {
                 maxPrecipitationProbability = hours.mapNotNull { it.precipitationProbability }.maxOrNull(),
                 maxWindKmh = hours.mapNotNull { it.windSpeedKmh }.maxOrNull(),
                 condition = dayCondition(hours, zone),
+                hours = hours.sortedBy { it.timestamp },
             )
         }
     }

@@ -22,6 +22,8 @@ data class DailyForecast(
     val maxPrecipitationProbability: Int?,
     val maxWindKmh: Double?,
     val condition: Condition,
+    /** The day's hourly records, oldest first, for the hour-by-hour view. */
+    val hours: List<HourlyRecord> = emptyList(),
 )
 
 data class ForecastResult(
@@ -44,6 +46,13 @@ enum class Condition(val emoji: String, val label: String, val severity: Int) {
     UNKNOWN("❔", "Unknown", -1);
 
     companion object {
+        /** Symbol for a single hour: like [Condition.emoji], but with a moon for clear nights. */
+        fun hourEmoji(icon: String?): String = when (icon) {
+            "clear-night" -> "🌙"
+            "partly-cloudy-night" -> "☁️"
+            else -> fromIcon(icon).emoji
+        }
+
         fun fromIcon(icon: String?): Condition = when (icon) {
             "clear-day", "clear-night" -> CLEAR
             "partly-cloudy-day", "partly-cloudy-night" -> PARTLY_CLOUDY

@@ -40,10 +40,13 @@ class BrightSkyParserTest {
         assertEquals(80, first.maxPrecipitationProbability)
         assertEquals(20.0, first.maxWindKmh!!, 0.001)
         assertEquals(Condition.RAIN, first.condition)
+        assertEquals(4, first.hours.size)
+        assertEquals(6.5, first.hours[1].temperatureC!!, 0.001)
 
         val second = result.days[1]
         assertEquals(Condition.CLEAR, second.condition)
         assertNull(second.maxPrecipitationProbability)
+        assertEquals("🌙", Condition.hourEmoji(second.hours.last().icon))
     }
 
     @Test

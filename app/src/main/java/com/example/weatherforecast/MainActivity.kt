@@ -38,6 +38,7 @@ class MainActivity : ComponentActivity() {
                     onUseMyLocation = ::requestLocation,
                     onChoosePlace = viewModel::choosePlace,
                     onChangePlace = { viewModel.showPlaceChoice(!state.needsPlaceChoice) },
+                    onOpenDay = viewModel::openDay,
                 )
             }
         }
