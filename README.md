@@ -1,5 +1,10 @@
 # Weather (5-day forecast)
 
+## 📲 [Download the app (APK)](https://github.com/auftrag2020/WeatherForecastApp/releases/download/latest/WeatherForecast.apk)
+
+On your Android phone, tap the link above. When the download finishes, open the file and tap **Install**
+(if Android asks, allow installs from your browser). The link always gets the newest version.
+
 A small Android app that shows today's weather and the next four days for where you are.
 
 **Data source:** [Deutscher Wetterdienst (DWD)](https://www.dwd.de), Germany's national weather service,
