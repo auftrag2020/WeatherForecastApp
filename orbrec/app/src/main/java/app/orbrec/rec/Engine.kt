@@ -19,7 +19,6 @@ import app.orbrec.Settings
 import java.io.FileDescriptor
 import java.nio.ByteOrder
 import kotlin.concurrent.thread
-import kotlin.math.abs
 
 /**
  * Records the screen and the sound that other apps play into an MP4 file.
@@ -130,7 +129,7 @@ class Engine(
             if (i < 0) continue
             val config = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
             if (info.size > 0 && !config) {
-                val by = shift ?: (now() - info.presentationTimeUs).let { if (abs(it) > 5_000_000) it else 0 }.also { shift = it }
+                val by = shift ?: clock.shiftFor(info.presentationTimeUs, now()).also { shift = it }
                 // The very first picture can be stamped slightly before the start.
                 val time = info.presentationTimeUs + by
                 val at = clock.map(time) ?: if (mp4.bytes == 0L && clock.length(now()) < 1_000_000 && clock.map(now()) != null) 0L else null
@@ -151,7 +150,7 @@ class Engine(
     @SuppressLint("MissingPermission") // Without the permission build() throws, which is handled.
     private fun openSound(): AudioRecord? = try {
         val mask = if (channels == 2) AudioFormat.CHANNEL_IN_STEREO else AudioFormat.CHANNEL_IN_MONO
-        val halfSecond = SAMPLE_RATE * channels // 2 bytes per sample
+        val twoSeconds = SAMPLE_RATE * channels * 2 * 2 // 2 bytes per sample; enough to survive a stutter
         val record = AudioRecord.Builder()
             .setAudioPlaybackCaptureConfig(
                 AudioPlaybackCaptureConfiguration.Builder(projection)
@@ -161,7 +160,7 @@ class Engine(
                     .build(),
             )
             .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(SAMPLE_RATE).setChannelMask(mask).build())
-            .setBufferSizeInBytes(maxOf(halfSecond, AudioRecord.getMinBufferSize(SAMPLE_RATE, mask, AudioFormat.ENCODING_PCM_16BIT)))
+            .setBufferSizeInBytes(maxOf(twoSeconds, AudioRecord.getMinBufferSize(SAMPLE_RATE, mask, AudioFormat.ENCODING_PCM_16BIT)))
             .build()
         record.startRecording()
         if (record.recordingState == AudioRecord.RECORDSTATE_RECORDING) record else { record.release(); null }
@@ -233,7 +232,8 @@ class Engine(
             val frames = read / channels
             val time = clock.map(now())
             if (time != null) {
-                var missing = pacer.missing(time, frames)
+                // A full read means more real sound is still waiting; only an emptied buffer shows a true gap.
+                var missing = if (frames < CHUNK) pacer.missing(time, frames) else 0
                 while (missing > 0 && running) {
                     val part = minOf(missing, CHUNK)
                     feed(silence, part)

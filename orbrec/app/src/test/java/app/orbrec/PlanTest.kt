@@ -54,6 +54,14 @@ class PlanTest {
         assertEquals(2000L, c.map(5000))
     }
 
+    @Test fun onlyAnotherClockIsCorrected() {
+        val c = RecordingClock(100_000_000)
+        assertEquals(0L, c.shiftFor(99_990_000, 100_050_000))
+        assertEquals("a slow encoder is not another clock", 0L, c.shiftFor(100_010_000, 119_000_000))
+        assertEquals(95_000_000L, c.shiftFor(5_000_000, 100_000_000))
+        assertEquals(-800_000_000L, c.shiftFor(900_000_000, 100_000_000))
+    }
+
     @Test fun soundStaysInStep() {
         val p = SoundPacer(48_000)
         assertEquals(0, p.missing(100_000, 0))

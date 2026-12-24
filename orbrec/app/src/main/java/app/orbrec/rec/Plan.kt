@@ -82,6 +82,12 @@ class RecordingClock(private val start: Long) {
         return time - start - skipped
     }
 
+    /**
+     * What to add to picture times. Normally nothing, but a first picture stamped well before the start
+     * or in the future comes from another clock.
+     */
+    fun shiftFor(firstStamp: Long, now: Long) = if (firstStamp in start - 1_000_000..now + 1_000_000) 0 else now - firstStamp
+
     /** Length of the video at that moment; stands still during a pause. */
     @Synchronized
     fun length(time: Long): Long {
