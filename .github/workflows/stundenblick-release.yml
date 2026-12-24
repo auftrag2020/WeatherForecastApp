@@ -1,0 +1,66 @@
+name: Build StundenBlick APK
+
+# Builds the timetable app in stundenblick/ and publishes the APK as the "stundenblick" release.
+# The weather app has its own workflow and release and is not touched.
+on:
+  push:
+    branches: [main]
+    paths: ["stundenblick/**", ".github/workflows/stundenblick-release.yml"]
+  pull_request:
+    paths: ["stundenblick/**", ".github/workflows/stundenblick-release.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: stundenblick
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Unpack signing key
+        env:
+          KEY: ${{ secrets.STUNDENBLICK_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEY" ]; then
+            echo "$KEY" | base64 -d > "$RUNNER_TEMP/signing.p12"
+            echo "STUNDENBLICK_KEYSTORE=$RUNNER_TEMP/signing.p12" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No signing key: this APK cannot be installed over an earlier version."
+          fi
+
+      - name: Test and build
+        env:
+          STUNDENBLICK_KEYSTORE_PASSWORD: ${{ secrets.STUNDENBLICK_KEYSTORE_PASSWORD }}
+        run: ./gradlew testDebugUnitTest assembleRelease
+
+      - name: Rename APK
+        run: cp app/build/outputs/apk/release/app-release.apk StundenBlick.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StundenBlick-apk
+          path: stundenblick/StundenBlick.apk
+
+      - name: Publish "stundenblick" release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete stundenblick --yes --cleanup-tag || true
+          gh release create stundenblick StundenBlick.apk \
+            --target "${GITHUB_SHA}" \
+            --latest=false \
+            --title "StundenBlick" \
+            --notes "Gebaut aus ${GITHUB_SHA::7}. Auf dem Android-Handy (ab Android 8) unten auf StundenBlick.apk tippen, die Datei öffnen und installieren."

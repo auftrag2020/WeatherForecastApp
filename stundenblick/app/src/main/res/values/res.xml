@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">StundenBlick</string>
+    <string name="widget_day">Tagesplan</string>
+    <string name="widget_day_description">Alle Stunden des Tages mit Entfall, Vertretung und Raumänderungen</string>
+    <string name="widget_now">Jetzt und danach</string>
+    <string name="widget_now_description">Aktuelle Stunde mit Countdown und die nächste Stunde</string>
+    <color name="launcher_background">#3f51b5</color>
+    <style name="AppTheme" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>
