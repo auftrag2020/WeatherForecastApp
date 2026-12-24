@@ -51,6 +51,7 @@ abstract class BaseWidget : AppWidgetProvider() {
 }
 
 object Widgets {
+    private const val MAX_CELLS = 3
     const val ACTION_REFRESH = "de.stundenblick.app.REFRESH"
 
     fun ids(context: Context, type: Class<*>): IntArray = AppWidgetManager.getInstance(context).getAppWidgetIds(ComponentName(context, type))
@@ -140,33 +141,52 @@ object Widgets {
             ),
         )
         val items = RemoteViewsCompat.RemoteCollectionItems.Builder().setHasStableIds(false).setViewTypeCount(1)
-        shown.forEachIndexed { i, l -> items.addItem(i.toLong(), row(context, repo, look, l, now)) }
+        // Lessons that start together share a row, so that the same time is always at the same height.
+        val rows = shown.groupBy { it.allDay to it.start }.values.flatMap { it.sortedBy(Lesson::cancelled).chunked(MAX_CELLS) }
+        rows.forEachIndexed { i, r -> items.addItem(i.toLong(), row(context, repo, look, r, now)) }
         RemoteViewsCompat.setRemoteAdapter(context, v, id, R.id.list, items.build())
         return v
     }
 
-    private fun row(context: Context, repo: Repository, look: Look, l: Lesson, now: LocalDateTime): RemoteViews {
+    private fun row(context: Context, repo: Repository, look: Look, lessons: List<Lesson>, now: LocalDateTime): RemoteViews {
         val p = look.p
-        val s = repo.settings
+        val first = lessons.first()
         val v = RemoteViews(context.packageName, R.layout.widget_row)
-        val running = !l.allDay && !l.cancelled && l.start <= now && l.end > now
-        val past = !l.allDay && l.end <= now
-        val main = if (l.cancelled || past) look.muted else look.text
+        val running = lessons.any { !it.allDay && !it.cancelled && it.start <= now && it.end > now }
+        val muted = lessons.all { it.cancelled || isPast(it, now) }
+        val sameEnd = lessons.all { it.end == first.end }
         v.setViewVisibility(R.id.highlight, if (running) View.VISIBLE else View.INVISIBLE)
         v.setInt(R.id.highlight, "setColorFilter", look.accent)
         v.setInt(R.id.highlight, "setImageAlpha", if (look.dark) 90 else 36)
-        v.setInt(R.id.strip, "setColorFilter", Palette.subject(l, s, look.accent))
-        v.setInt(R.id.strip, "setImageAlpha", if (past || l.cancelled) 110 else 255)
         v.setViewVisibility(R.id.times, if (p.time) View.VISIBLE else View.GONE)
-        look.text(v, R.id.start, if (l.allDay) "Tag" else Texts.clock(l.start), main, 13f)
-        look.text(v, R.id.end, if (l.allDay) "" else Texts.clock(l.end), look.muted, 11f)
-        look.text(v, R.id.subject, Texts.subject(l, s, p.longNames), main, 15f)
+        look.text(v, R.id.start, if (first.allDay) "Tag" else Texts.clock(first.start), if (muted) look.muted else look.text, 13f)
+        look.text(v, R.id.end, if (first.allDay || !sameEnd) "" else Texts.clock(first.end), look.muted, 11f)
+        // The launcher reuses rows, so cells of an earlier lesson have to go first.
+        v.removeAllViews(R.id.cells)
+        lessons.forEach { v.addView(R.id.cells, cell(context, repo, look, it, now, narrow = lessons.size > 1, showEnd = p.time && !sameEnd)) }
+        v.setOnClickFillInIntent(R.id.row, Intent().putExtra(MainActivity.EXTRA_DATE, first.date.toString()))
+        return v
+    }
+
+    private fun isPast(l: Lesson, now: LocalDateTime) = !l.allDay && l.end <= now
+
+    private fun cell(context: Context, repo: Repository, look: Look, l: Lesson, now: LocalDateTime, narrow: Boolean, showEnd: Boolean): RemoteViews {
+        val p = look.p
+        val s = repo.settings
+        val v = RemoteViews(context.packageName, R.layout.widget_cell)
+        val dim = l.cancelled || isPast(l, now)
+        v.setInt(R.id.strip, "setColorFilter", Palette.subject(l, s, look.accent))
+        v.setInt(R.id.strip, "setImageAlpha", if (dim) 110 else 255)
+        look.text(v, R.id.subject, Texts.subject(l, s, p.longNames), if (dim) look.muted else look.text, if (narrow) 14f else 15f)
         v.setInt(R.id.subject, "setPaintFlags", Paint.ANTI_ALIAS_FLAG or if (l.cancelled) Paint.STRIKE_THRU_TEXT_FLAG else 0)
-        val details = listOf(if (p.room) l.roomText(false) else "", if (p.teacher) l.teacherText(s.longTeacher) else "").filter { it.isNotEmpty() }.joinToString(" · ")
+        val details = listOf(
+            if (showEnd) "bis ${Texts.clock(l.end)}" else "", if (p.room) l.roomText(false) else "", if (p.teacher) l.teacherText(s.longTeacher && !narrow) else "",
+        ).filter { it.isNotEmpty() }.joinToString(" · ")
         look.text(v, R.id.details, details, look.muted, 12f)
         val kind = l.mainKind?.takeIf { it != Kind.INFO }
-        look.text(v, R.id.badge, kind?.label.orEmpty(), kind?.let { Palette.kind(it, look.dark) } ?: look.muted, 12f)
-        v.setOnClickFillInIntent(R.id.row, Intent().putExtra(MainActivity.EXTRA_DATE, l.date.toString()))
+        val color = kind?.let { Palette.kind(it, look.dark) } ?: look.muted
+        look.text(v, R.id.badge, if (narrow) "" else kind?.label.orEmpty(), color, 12f)
+        look.text(v, R.id.badge_below, if (narrow) kind?.label.orEmpty() else "", color, 12f)
         return v
     }
 

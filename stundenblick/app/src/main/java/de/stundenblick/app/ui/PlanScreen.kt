@@ -3,10 +3,12 @@ package de.stundenblick.app.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -49,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -163,6 +166,7 @@ private fun DayTab(d: LocalDate, selected: Boolean, today: Boolean, lessons: Lis
 @Composable
 private fun DayList(app: App, date: LocalDate, lessons: List<Lesson>, loaded: Boolean, now: LocalDateTime, onSelect: (Lesson) -> Unit) {
     val holiday = app.repository.meta.holidayOn(date)
+    val groups = remember(lessons) { Timetable.parallel(lessons) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Text(Texts.longDay(date), style = MaterialTheme.typography.titleMedium)
@@ -176,13 +180,15 @@ private fun DayList(app: App, date: LocalDate, lessons: List<Lesson>, loaded: Bo
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        itemsIndexed(lessons) { i, l ->
-            val gap = lessons.getOrNull(i - 1)?.let { Duration.between(it.end, l.start).toMinutes() } ?: 0
+        itemsIndexed(groups) { i, group ->
+            val l = group.first()
+            val gap = groups.getOrNull(i - 1)?.takeIf { !it.first().allDay }?.let { g -> Duration.between(g.maxOf { it.end }, l.start).toMinutes() } ?: 0
             if (app.settings.showBreaks && gap in 15..600) Text(
                 if (gap >= 45) "Freistunde, $gap Min." else "Pause, $gap Min.", Modifier.fillMaxWidth().padding(bottom = 8.dp),
                 style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
             )
-            Box(Modifier.clip(RoundedCornerShape(16.dp)).clickable { onSelect(l) }) { LessonCard(app, l, now) }
+            if (group.size > 1) ParallelCard(app, group, now, onSelect)
+            else Box(Modifier.clip(RoundedCornerShape(16.dp)).clickable { onSelect(l) }) { LessonCard(app, l, now) }
         }
     }
 }
@@ -233,6 +239,85 @@ fun LessonCard(app: App, l: Lesson, now: LocalDateTime, showDifferences: Boolean
                 Modifier.fillMaxWidth(),
             )
         }
+    }
+}
+
+/**
+ * Lessons at the same time, side by side in one card. The times stand where they stand on every other card.
+ * When the lessons do not start and end together, the tiles are drawn to scale.
+ */
+@Composable
+private fun ParallelCard(app: App, group: List<Lesson>, now: LocalDateTime, onSelect: (Lesson) -> Unit) {
+    val s = app.settings
+    val c = MaterialTheme.colorScheme
+    val from = group.minOf { it.start }
+    val to = group.maxOf { it.end }
+    val same = group.all { it.start == from && it.end == to }
+    val placed = lanes(group)
+    val count = placed.maxOf { it.third }
+    val shortest = group.minOf { Duration.between(it.start, it.end).toMinutes() }.coerceAtLeast(1)
+    val scale = ((if (s.compact) 62f else 86f) / shortest).coerceIn(.9f, 2.2f) * LocalDensity.current.fontScale.coerceAtLeast(1f)
+    fun y(t: LocalDateTime) = (Duration.between(from, t).toMinutes() * scale).dp
+    val pad = if (s.compact) 6.dp else 12.dp
+    Surface(Modifier.fillMaxWidth(), RoundedCornerShape(16.dp), color = c.surfaceContainer) {
+        Row(Modifier.padding(start = 12.dp, end = 8.dp, top = pad, bottom = pad).then(if (same) Modifier.height(IntrinsicSize.Min) else Modifier)) {
+            Box(Modifier.width(46.dp).alpha(if (to <= now) .6f else 1f).then(if (same) Modifier else Modifier.height(y(to)))) {
+                if (same) Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+                    Text(Texts.clock(from), fontWeight = FontWeight.Medium)
+                    Text(Texts.clock(to), style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
+                } else {
+                    // Labels that would overlap are left out.
+                    group.map { it.start }.distinct().sorted().fold(null as LocalDateTime?) { last, t ->
+                        if (last != null && y(t) - y(last) < 22.dp || y(to) - y(t) < 40.dp) last else {
+                            Text(Texts.clock(t), Modifier.align(Alignment.TopEnd).offset(y = y(t)), fontWeight = FontWeight.Medium)
+                            t
+                        }
+                    }
+                    Text(Texts.clock(to), Modifier.align(Alignment.BottomEnd), style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
+                }
+            }
+            // Many parallel courses stay readable: they scroll sideways instead of getting ever narrower.
+            val scroll = rememberScrollState()
+            val tiles = Modifier.padding(start = 12.dp).weight(1f)
+            if (same) Row(
+                if (count > 3) tiles.fillMaxHeight().horizontalScroll(scroll) else tiles.fillMaxHeight(), horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                placed.forEach { (l) -> LessonTile(app, l, now, (if (count > 3) Modifier.width(104.dp) else Modifier.weight(1f)).fillMaxHeight(), onSelect) }
+            } else BoxWithConstraints(tiles) {
+                val width = if (count > 3) 110.dp else (maxWidth + 6.dp) / count
+                Box(if (count > 3) Modifier.horizontalScroll(scroll) else Modifier) {
+                    Box(Modifier.width(width * count - 6.dp).height(y(to))) {
+                        placed.forEach { (l, lane) ->
+                            LessonTile(app, l, now, Modifier.offset(width * lane, y(l.start)).width(width - 6.dp).height(y(l.end) - y(l.start)).padding(bottom = if (l.end < to) 4.dp else 0.dp), onSelect)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LessonTile(app: App, l: Lesson, now: LocalDateTime, modifier: Modifier, onSelect: (Lesson) -> Unit) {
+    val s = app.settings
+    val c = MaterialTheme.colorScheme
+    val dark = isDark(s)
+    val running = !l.cancelled && l.start <= now && l.end > now
+    val color = Color(Palette.subject(l, s, s.accent.takeIf { it != 0 } ?: 0xff3f51b5.toInt()))
+    val shape = RoundedCornerShape(10.dp)
+    Column(
+        modifier.alpha(if (l.end <= now) .6f else 1f).clip(shape).background(color.copy(alpha = if (l.cancelled) .08f else if (dark) .34f else .18f))
+            .then(if (running) Modifier.border(2.dp, c.primary, shape) else Modifier)
+            .clickable { onSelect(l) }.padding(horizontal = 8.dp, vertical = 6.dp),
+    ) {
+        Text(
+            Texts.subject(l, s), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            textDecoration = if (l.cancelled) TextDecoration.LineThrough else null, color = if (l.cancelled) c.onSurfaceVariant else c.onSurface,
+        )
+        val details = listOf(if (s.showRoom) l.roomText(false) else "", if (s.showTeacher) l.teacherText(false) else "").filter { it.isNotEmpty() }.joinToString(" · ")
+        if (details.isNotEmpty()) Text(details, style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        l.mainKind?.takeIf { it != Kind.INFO }?.let { KindLabel(it, dark, Modifier.padding(top = 4.dp)) }
+        if (running) Text("noch ${Duration.between(now, l.end).toMinutes() + 1} Min.", Modifier.padding(top = 2.dp), style = MaterialTheme.typography.labelMedium, color = c.primary, maxLines = 1)
     }
 }
 
@@ -315,7 +400,7 @@ internal fun lanes(list: List<Lesson>): List<Triple<Lesson, Int, Int>> {
         group.forEach { out += Triple(it.first, it.second, count) }
         group = mutableListOf()
     }
-    for (l in list.sortedBy { it.start }) {
+    for (l in list.sortedWith(compareBy({ it.start }, { it.cancelled }, { it.end }))) {
         if (groupEnd != null && l.start >= groupEnd) {
             flush()
             groupEnd = null

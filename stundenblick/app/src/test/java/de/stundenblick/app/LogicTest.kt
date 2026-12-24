@@ -188,6 +188,14 @@ class TimetableTest {
         assertEquals(listOf(0 to 2, 1 to 2, 0 to 1), lanes(a).map { it.second to it.third })
     }
 
+    @Test fun `lessons at the same time belong together`() {
+        val a = parse(
+            entry(1, day, "07:40", "08:25", "REL", "BER", "R1", "CANCELLED"), entry(2, day, "07:40", "08:25", "ETH", "KLE", "R2"),
+            entry(3, day, "08:30", "10:00", "M", "WAL", "R1"), entry(4, day, "09:15", "10:00", "D", "VOG", "R3"), entry(5, day, "10:00", "10:45", "E", "WAL", "R1"),
+        )!!
+        assertEquals(listOf(listOf("ETH", "REL"), listOf("M", "D"), listOf("E")), Timetable.parallel(a).map { g -> g.map { it.subjectKey } })
+    }
+
     @Test fun `quiet hours cross midnight`() {
         assertTrue(Settings.inRange(LocalTime.of(23, 0), LocalTime.of(22, 0), LocalTime.of(6, 0)))
         assertTrue(!Settings.inRange(LocalTime.of(6, 0), LocalTime.of(22, 0), LocalTime.of(6, 0)))

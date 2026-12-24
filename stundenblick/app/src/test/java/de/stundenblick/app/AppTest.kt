@@ -180,6 +180,21 @@ class AppTest {
     }
 
     @Test fun day() { demo(); shot("day") { MainScreen(app, 0, null) {} } }
+    @Test fun parallel() {
+        val f = FakeUntis().also { app.server = it }
+        f.days[monday] = listOf(
+            entry(1, monday, "07:40", "08:25", "Religion", "BER", "R101"), entry(2, monday, "07:40", "08:25", "Ethik", "KLE", "R204", "CHANGED", oldRoom = "R1"),
+            entry(3, monday, "08:30", "09:15", "Mathe", "WAL", "R1"),
+            entry(4, monday, "09:35", "11:05", "Chemie", "VOG", "CH1"), entry(5, monday, "09:35", "10:20", "Physik", "SOM", "PH2", "CANCELLED"), entry(6, monday, "10:25", "11:05", "Musik", "HAR", "MU"),
+            entry(7, monday, "11:25", "12:10", "Franz", "A", "R1"), entry(8, monday, "11:25", "12:10", "Latein", "B", "R2"), entry(9, monday, "11:25", "12:10", "Spanisch", "C", "R3"),
+            entry(10, monday, "12:15", "13:00", "K1", "A", "R1"), entry(11, monday, "12:15", "13:00", "K2", "B", "R2"), entry(12, monday, "12:15", "13:00", "K3", "C", "R3"), entry(13, monday, "12:15", "13:00", "K4", "D", "R4"),
+        )
+        runBlocking { app.repository.login(Credentials("x", "schule", "max", "geheim")); app.repository.sync() }
+        widget("widget_parallel", DayWidget::class.java, 340, 400) { Widgets.day(app, app.repository, it, WidgetPrefs(), app.now) }
+        shot("parallel") { MainScreen(app, 0, null) {} }
+        val tops = listOf("Religion lang", "Ethik lang").map { rule.onAllNodesWithText(it).onFirst().fetchSemanticsNode().positionInRoot.y }
+        assertEquals(tops[0], tops[1])
+    }
     @Test fun week() {
         demo()
         app.settings.startView = de.stundenblick.app.data.StartView.WEEK
