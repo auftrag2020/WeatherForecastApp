@@ -17,6 +17,8 @@ class FakeUntis : AutoCloseable {
     var token = "T1"
     var restAllowed = true
     var serverError = false
+    var shareNames = true
+    private var mobileSession = false
     val logins get() = requests.count { "authenticate" in it || "getUserData2017" in it }
 
     /** Grid entries by date. */
@@ -55,7 +57,10 @@ class FakeUntis : AutoCloseable {
                     else Triple(200, JSONObject().put("result", JSONObject().put("sessionId", session).put("personId", 77).put("personType", 5).put("klasseId", 3)).toString(), session)
                 }
                 "getUserData2017" -> o.getJSONArray("params").getJSONObject(0).getJSONObject("auth").let {
-                    if (it.getInt("otp") != Totp.code(KEY, it.getLong("clientTime"))) error(-8504) else Triple(200, """{"result":{}}""", session)
+                    if (it.getInt("otp") != Totp.code(KEY, it.getLong("clientTime"))) error(-8504) else Triple(200, JSONObject().put("result", JSONObject().put("masterData", JSONObject().put("teachers", JSONArray(TEACHERS)))).toString(), "MOBILE".takeIf { mobileSession } ?: session)
+                }
+                "getAppSharedSecret" -> o.getJSONArray("params").getJSONObject(0).let {
+                    if (!shareNames) error(-8509) else if (it.getString("password") != "geheim") error(-8504) else { mobileSession = true; ok(JSONObject().put("result", KEY)) }
                 }
                 "getTimetable" -> if (!signedIn) error(-8520) else ok(JSONObject().put("result", JSONArray(RPC)))
                 else -> error(-32601)
@@ -84,6 +89,9 @@ class FakeUntis : AutoCloseable {
 
     companion object {
         const val KEY = "JBSWY3DPEHPK3PXP"
+        const val TEACHERS = """[{"id":1,"name":"BER","firstName":"Anna","lastName":"Berger","active":true},{"id":2,"name":"KLE","firstName":"","lastName":"Klein","active":true},
+            {"id":3,"name":"VOG","firstName":"Alt","lastName":"Vogel","active":false},{"id":4,"name":"VOG","firstName":"Karin","lastName":"Vogel","active":true},
+            {"id":5,"name":"WAL","firstName":"Emily","lastName":"Walker","active":true},{"id":6,"name":"WAL","firstName":"John","lastName":"Walker","active":true}]"""
         const val APP_DATA = """{"tenant":{"id":"4711","displayName":"Schule","name":"schule"},"user":{"id":1,"name":"max","roles":["STUDENT"],"person":{"id":77,"displayName":"Max Muster"},"students":[]},
             "currentSchoolYear":{"id":12,"name":"2026/2027","dateRange":{"start":"2026-08-01","end":"2027-07-31"},"timeGrid":{"schoolyearId":12,"units":[{"unitOfDay":1,"startTime":800,"endTime":845},{"unitOfDay":2,"startTime":850,"endTime":935}]}},
             "holidays":[{"id":1,"name":"Weihnachtsferien","start":"2026-12-23","end":"2027-01-06","bookable":false}]}"""

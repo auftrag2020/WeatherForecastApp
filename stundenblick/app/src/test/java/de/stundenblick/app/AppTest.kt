@@ -116,7 +116,7 @@ class AppTest {
         posted.forEach(::println)
         assertEquals(3, posted.size)
         assertTrue(posted.any { it.startsWith("M lang entfällt | Heute, 10:40–12:15") })
-        assertTrue(posted.any { it.startsWith("D lang: Vertretung") && "VOG lang statt KLE lang" in it && "Lesen S. 12" in it })
+        assertTrue(posted.any { it.startsWith("D lang: Vertretung") && "Karin Vogel statt Klein" in it && "Lesen S. 12" in it })
         assertTrue(posted.any { it.startsWith("E lang jetzt in R7") && "R7 statt R1" in it })
 
         app.getSystemService(NotificationManager::class.java).cancelAll()
@@ -153,6 +153,29 @@ class AppTest {
         assertFalse(repo.sync.value.loginNeeded)
         f.serverError = false
         assertTrue(repo.sync())
+    }
+
+    @Test fun `teachers get their full names and the session survives`() = runBlocking {
+        val f = FakeUntis().also { app.server = it }
+        f.days[monday] = listOf(entry(1, monday, "10:40", "11:25", "M", "BER", "R1"), entry(2, monday, "11:30", "12:15", "D", "WAL", "R1"))
+        val repo = app.repository
+        repo.login(Credentials("x", "schule", "max", "geheim"))
+        assertTrue(repo.sync()); assertTrue(repo.sync())
+        // Two active teachers share WAL, so the app must not guess.
+        assertEquals(listOf("Anna Berger", "WAL lang"), repo.visible().map { it.teacherText(true) })
+        assertEquals(1, f.requests.count { "getAppSharedSecret" in it })
+        assertEquals(1, f.requests.count { "\"authenticate\"" in it })
+    }
+
+    @Test fun `a school that keeps first names private still shows its plan`() = runBlocking {
+        val f = FakeUntis().also { app.server = it }
+        f.shareNames = false
+        f.days[monday] = listOf(entry(1, monday, "10:40", "11:25", "M", "BER", "R1"))
+        val repo = app.repository
+        repo.login(Credentials("x", "schule", "max", "geheim"))
+        assertTrue(repo.sync())
+        assertEquals("BER lang", repo.visible().single().teacherText(true))
+        assertFalse(repo.sync.value.loginNeeded)
     }
 
     @Test fun `reminders and the overview are planned`() = runBlocking {

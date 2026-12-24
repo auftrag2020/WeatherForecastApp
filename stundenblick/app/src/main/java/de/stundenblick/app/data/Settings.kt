@@ -47,7 +47,7 @@ class Settings(context: Context) {
     var colorMode by enum("colorMode", ColorMode.AUTO)
     var startView by enum("startView", StartView.DAY)
     var longSubject by bool("longSubject", true)
-    var longTeacher by bool("longTeacher", false)
+    var longTeacher by bool("longTeacher", true)
     var showTeacher by bool("showTeacher", true)
     var showRoom by bool("showRoom", true)
     var showClass by bool("showClass", false)

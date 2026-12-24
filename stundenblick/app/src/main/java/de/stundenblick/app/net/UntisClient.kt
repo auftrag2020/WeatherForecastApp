@@ -106,13 +106,17 @@ class UntisClient(
     }
 
     private fun otp(codeTime: Long) {
+        userData(cred.key, codeTime)
+    }
+
+    private fun userData(key: String, codeTime: Long): JSONObject? {
         val code = try {
-            Totp.code(cred.key, codeTime)
+            Totp.code(key, codeTime)
         } catch (e: IllegalArgumentException) {
             throw LoginException("Der Schlüssel aus dem QR-Code ist ungültig.")
         }
         val auth = JSONObject().put("clientTime", clock()).put("user", cred.user).put("otp", code)
-        rpc("jsonrpc_intern.do?m=getUserData2017&school=${enc(cred.school)}&v=i2.2", "getUserData2017", JSONArray().put(JSONObject().put("auth", auth)))
+        return rpc("jsonrpc_intern.do?m=getUserData2017&school=${enc(cred.school)}&v=i2.2", "getUserData2017", JSONArray().put(JSONObject().put("auth", auth))) as? JSONObject
     }
 
     private fun fetchToken() {
@@ -165,6 +169,36 @@ class UntisClient(
 
     fun classes(meta: Meta, day: LocalDate): List<Target> = authed {
         UntisParser.classes(rest("v1/timetable/filter?resourceType=CLASS&timetableType=STANDARD&start=$day&end=${day.plusDays(6)}", meta))
+    }
+
+    /**
+     * Full names of the teachers by their short name. The timetable itself only has surnames. Empty when the
+     * school does not share them. Call it only after a successful request, so that the login is known to be right.
+     */
+    fun teachers(): Map<String, String> {
+        // The mobile interface opens a session of its own, which must not replace the one in use.
+        val before = cookies.toMap()
+        val mobile = refusable {
+            val key = cred.key.ifEmpty {
+                val params = JSONObject().put("userName", cred.user).put("password", cred.password)
+                rpc("jsonrpc_intern.do?m=getAppSharedSecret&school=${enc(cred.school)}&v=i2.2", "getAppSharedSecret", JSONArray().put(params)) as? String
+            }
+            key?.let { UntisParser.teachers(userData(it, clock())?.optJSONObject("masterData")?.optJSONArray("teachers")) }
+        }
+        cookies.clear()
+        cookies.putAll(before)
+        if (!mobile.isNullOrEmpty()) return mobile
+        return refusable { UntisParser.teachers(rpc("jsonrpc.do?school=${enc(cred.school)}", "getTeachers", JSONObject()) as? JSONArray) }.orEmpty()
+    }
+
+    private fun <T> refusable(block: () -> T): T? = try {
+        block()
+    } catch (e: LoginException) {
+        null
+    } catch (e: ServerException) {
+        null
+    } catch (e: SessionExpired) {
+        null
     }
 
     /**

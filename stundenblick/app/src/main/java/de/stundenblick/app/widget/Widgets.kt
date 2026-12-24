@@ -180,9 +180,12 @@ object Widgets {
         look.text(v, R.id.subject, Texts.subject(l, s, p.longNames), if (dim) look.muted else look.text, if (narrow) 14f else 15f)
         v.setInt(R.id.subject, "setPaintFlags", Paint.ANTI_ALIAS_FLAG or if (l.cancelled) Paint.STRIKE_THRU_TEXT_FLAG else 0)
         val details = listOf(
-            if (showEnd) "bis ${Texts.clock(l.end)}" else "", if (p.room) l.roomText(false) else "", if (p.teacher) l.teacherText(s.longTeacher && !narrow) else "",
-        ).filter { it.isNotEmpty() }.joinToString(" · ")
-        look.text(v, R.id.details, details, look.muted, 12f)
+            if (showEnd) "bis ${Texts.clock(l.end)}" else "", if (p.room) l.roomText(false) else "", if (p.teacher) l.teacherText(s.longTeacher) else "",
+        ).filter { it.isNotEmpty() }
+        // A full name needs its own line in a narrow cell.
+        val ownLine = narrow && s.longTeacher && p.teacher && details.size > 1 && l.teacherText(true).isNotEmpty()
+        v.setInt(R.id.details, "setMaxLines", if (ownLine) 2 else 1)
+        look.text(v, R.id.details, if (ownLine) details.dropLast(1).joinToString(" · ") + "\n" + details.last() else details.joinToString(" · "), look.muted, 12f)
         val kind = l.mainKind?.takeIf { it != Kind.INFO }
         val color = kind?.let { Palette.kind(it, look.dark) } ?: look.muted
         look.text(v, R.id.badge, if (narrow) "" else kind?.label.orEmpty(), color, 12f)

@@ -195,6 +195,15 @@ object UntisParser {
         )
     }
 
+    /** "Anna Berger" by "BER". A short name that several people share is left out, because it could show the wrong person. */
+    fun teachers(a: JSONArray?): Map<String, String> = objects(a).groupBy { it.str("name") }.mapNotNull { (short, all) ->
+        val people = if (all.size > 1) all.filter { it.optBoolean("active") } else all
+        val name = people.map { t ->
+            listOf(t.str("firstName").ifEmpty { t.str("foreName") }, t.str("lastName").ifEmpty { t.str("longName") }).filter { it.isNotEmpty() }.joinToString(" ")
+        }.distinct().singleOrNull().orEmpty()
+        if (short.isEmpty() || name.isEmpty()) null else short to name
+    }.toMap()
+
     fun classes(filter: JSONObject): List<Target> = objects(filter.optJSONArray("classes")).mapNotNull { it.optJSONObject("class") }
         .map { Target("CLASS", it.getLong("id"), it.str("displayName").ifEmpty { it.str("shortName") }, false) }
         .sortedBy { it.name }

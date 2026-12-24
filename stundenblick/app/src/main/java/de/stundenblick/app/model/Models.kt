@@ -55,6 +55,12 @@ data class Lesson(
     fun teacherText(long: Boolean) = teachers.ifEmpty { if (cancelled) oldTeachers else emptyList() }.joinToString(", ") { it.text(long) }
     fun roomText(long: Boolean) = rooms.ifEmpty { if (cancelled) oldRooms else emptyList() }.joinToString(", ") { it.text(long) }
 
+    /** With the full names of the teachers, see UntisClient.teachers. */
+    fun withTeachers(names: Map<String, String>): Lesson {
+        fun List<Elem>.named() = map { e -> names[e.short]?.let { e.copy(long = it) } ?: e }
+        return if (names.isEmpty()) this else copy(teachers = teachers.named(), oldTeachers = oldTeachers.named())
+    }
+
     fun toJson(): JSONObject = JSONObject()
         .put("id", id).put("s", start.toString()).put("e", end.toString())
         .put("su", elems(subjects)).put("te", elems(teachers)).put("ro", elems(rooms)).put("kl", elems(classes))
