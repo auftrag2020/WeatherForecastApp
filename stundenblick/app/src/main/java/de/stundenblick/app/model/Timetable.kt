@@ -22,6 +22,16 @@ object Timetable {
         return out
     }
 
+    /** Lessons that overlap in time belong together. The order stays chronological. */
+    fun parallel(lessons: List<Lesson>): List<List<Lesson>> {
+        val out = mutableListOf<MutableList<Lesson>>()
+        for (l in lessons.sortedWith(compareBy({ !it.allDay }, { it.start }, { it.cancelled }, { it.end }))) {
+            val group = out.lastOrNull()?.takeIf { g -> !l.allDay && !g.first().allDay && l.start < g.maxOf { it.end } }
+            if (group != null) group += l else out += mutableListOf(l)
+        }
+        return out
+    }
+
     fun current(lessons: List<Lesson>, now: LocalDateTime) =
         lessons.filter { !it.cancelled && !it.allDay && it.start <= now && it.end > now }.minByOrNull { it.start }
 

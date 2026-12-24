@@ -12,8 +12,8 @@ android {
         applicationId = "de.stundenblick.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.1.0"
     }
     // The key is not part of this public repository. GitHub Actions gets it from the repository secrets.
     // Without it the app is signed with the debug key of the computer that builds it.
