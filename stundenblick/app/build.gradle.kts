@@ -39,6 +39,10 @@ android {
             isIncludeAndroidResources = true
             all {
                 it.maxHeapSize = "3g"
+                // Robolectric fetches Android itself and gives up when Maven Central refuses once.
+                // This is Google's official mirror of Maven Central.
+                it.systemProperty("robolectric.dependency.repo.id", "maven-central-mirror")
+                it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
                 // The tests write pictures of all screens to app/build/shots.
                 it.systemProperty("roborazzi.test.record", "true")
             }
