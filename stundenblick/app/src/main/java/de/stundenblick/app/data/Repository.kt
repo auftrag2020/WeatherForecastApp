@@ -167,13 +167,14 @@ class Repository(
         val monday = Timetable.monday(today)
         val fetched = mutableMapOf<LocalDate, List<Lesson>>()
         val client = if (isDemo) null else client() ?: throw LoginException("Bitte neu anmelden.")
+        var names = emptyMap<String, String>()
         fun fetch(week: LocalDate) {
             if (week in fetched) return
             fetched[week] = if (client == null) Demo.lessons(week, week.plusDays(6), today) else {
                 val known = sp.getString("source", null)?.let { Source.valueOf(it) }
                 val (list, source) = client.lessons(t, meta, week, week.plusDays(6), known)
                 if (known == null) sp.edit { putString("source", source.name) }
-                list
+                list.map { it.withTeachers(names) }
             }
         }
         try {
@@ -182,6 +183,7 @@ class Repository(
                 meta = m
                 sp.edit { putString("meta", m.toJson().toString()); putLong("metaAt", System.currentTimeMillis()) }
             }
+            if (client != null) names = teacherNames(client)
             val last = Timetable.monday(today.plusDays(settings.daysAhead.toLong()))
             generateSequence(monday) { it.plusWeeks(1) }.takeWhile { it <= last }.forEach(::fetch)
             // During holidays look further ahead, so that the widget can show the first school day.
@@ -208,6 +210,21 @@ class Repository(
         val keepFrom = monday.minusWeeks(4)
         dir.listFiles().orEmpty().filter { LocalDate.parse(it.name) < keepFrom }.forEach { it.delete() }
         _lessons.value = _lessons.value.filterKeys { it >= keepFrom || it in fetched } + fetched
+    }
+
+    /** Asks once a day. Names are an extra, so a failure never stops the timetable. */
+    private fun teacherNames(client: UntisClient): Map<String, String> {
+        val known = JSONObject(sp.getString("teachers", "{}")!!).let { o -> o.keys().asSequence().associateWith { o.getString(it) } }
+        if (System.currentTimeMillis() - sp.getLong("teachersAt", 0) <= META_MAX_AGE) return known
+        val new = try {
+            // Renews the session first if necessary. A wrong login ends the sync here instead of being tried twice.
+            client.meta()
+            client.teachers().ifEmpty { known }
+        } catch (e: ServerException) {
+            known
+        }
+        sp.edit { putString("teachers", JSONObject(new).toString()); putLong("teachersAt", System.currentTimeMillis()) }
+        return new
     }
 
     /** What the user wants to see: without hidden subjects, sorted, and with double lessons joined. */

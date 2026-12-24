@@ -120,7 +120,7 @@ fun SettingsScreen(app: App, revision: Int) {
         Section("Stundenplan") {
             SwitchRow("Lange Fachnamen", s.longSubject, "Mathematik statt M") { s.longSubject = it }
             SwitchRow("Lehrkraft anzeigen", s.showTeacher) { s.showTeacher = it }
-            if (s.showTeacher) SwitchRow("Lange Lehrernamen", s.longTeacher) { s.longTeacher = it }
+            if (s.showTeacher) SwitchRow("Ganzer Name der Lehrkraft", s.longTeacher, "Mit Vornamen, wenn deine Schule ihn in Untis freigibt. Die Wochenansicht zeigt immer das Kürzel.") { s.longTeacher = it }
             SwitchRow("Raum anzeigen", s.showRoom) { s.showRoom = it }
             SwitchRow("Klasse anzeigen", s.showClass) { s.showClass = it }
             SwitchRow("Hinweistexte anzeigen", s.showInfo) { s.showInfo = it }

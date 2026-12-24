@@ -256,7 +256,7 @@ private fun ParallelCard(app: App, group: List<Lesson>, now: LocalDateTime, onSe
     val placed = lanes(group)
     val count = placed.maxOf { it.third }
     val shortest = group.minOf { Duration.between(it.start, it.end).toMinutes() }.coerceAtLeast(1)
-    val scale = ((if (s.compact) 62f else 86f) / shortest).coerceIn(.9f, 2.2f) * LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val scale = (((if (s.compact) 62f else 86f) + if (s.showTeacher && s.longTeacher) 16f else 0f) / shortest).coerceIn(.9f, 2.4f) * LocalDensity.current.fontScale.coerceAtLeast(1f)
     fun y(t: LocalDateTime) = (Duration.between(from, t).toMinutes() * scale).dp
     val pad = if (s.compact) 6.dp else 12.dp
     Surface(Modifier.fillMaxWidth(), RoundedCornerShape(16.dp), color = c.surfaceContainer) {
@@ -314,8 +314,11 @@ private fun LessonTile(app: App, l: Lesson, now: LocalDateTime, modifier: Modifi
             Texts.subject(l, s), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
             textDecoration = if (l.cancelled) TextDecoration.LineThrough else null, color = if (l.cancelled) c.onSurfaceVariant else c.onSurface,
         )
-        val details = listOf(if (s.showRoom) l.roomText(false) else "", if (s.showTeacher) l.teacherText(false) else "").filter { it.isNotEmpty() }.joinToString(" · ")
-        if (details.isNotEmpty()) Text(details, style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // A full name needs its own line in a narrow tile.
+        val details = listOf(if (s.showRoom) l.roomText(false) else "", if (s.showTeacher) l.teacherText(s.longTeacher) else "").filter { it.isNotEmpty() }
+        (if (s.longTeacher) details else listOf(details.joinToString(" · "))).filter { it.isNotEmpty() }.forEach {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
         l.mainKind?.takeIf { it != Kind.INFO }?.let { KindLabel(it, dark, Modifier.padding(top = 4.dp)) }
         if (running) Text("noch ${Duration.between(now, l.end).toMinutes() + 1} Min.", Modifier.padding(top = 2.dp), style = MaterialTheme.typography.labelMedium, color = c.primary, maxLines = 1)
     }
