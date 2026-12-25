@@ -4,6 +4,7 @@ import android.net.Uri
 import android.os.Looper
 import android.view.TextureView
 import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -11,9 +12,13 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.geometry.Offset
 import app.truecut.edit.Area
 import app.truecut.edit.Clip
+import app.truecut.edit.Lettering
 import app.truecut.edit.Music
 import app.truecut.edit.Project
 import app.truecut.media.Exported
@@ -117,6 +122,23 @@ class AppTest {
         assertTrue(m.plan(Settings())!!.exact)
     }
 
+    @Test fun aCutFarFromCopyPointsStaysWhereItIs() {
+        editor()
+        // Copy points are half a second apart in this video, so with half speed they are a second apart in the project.
+        compose.runOnIdle { m.change { it.edit(it.clips[0].id) { c -> c.copy(speed = .5f) } } }
+        m.time = 1_900_000
+        compose.onNodeWithText("Split").performClick()
+        compose.waitForIdle()
+        assertEquals(1_000_000, m.project!!.clips[0].end)
+        compose.runOnIdle { m.undo(); m.time = 1_500_000 }
+        compose.onNodeWithText("Split").performClick()
+        compose.waitForIdle()
+        assertEquals(750_000, m.project!!.clips[0].end)
+        compose.onNodeWithText("Move by 0.5 s to avoid that").performClick()
+        compose.waitForIdle()
+        assertTrue(m.project!!.clips[0].end in listOf(500_000L, 1_000_000L))
+    }
+
     @Test fun undoAndRedo() {
         editor()
         compose.onNodeWithContentDescription("Clip 1").performClick()
@@ -155,12 +177,35 @@ class AppTest {
         assertEquals(1, m.project!!.clips.size)
     }
 
+    @Test fun anEdgeThatSnapsBackIsShownWhereItIs() {
+        editor()
+        compose.onNodeWithContentDescription("Clip 1").performClick()
+        val before = compose.onNodeWithContentDescription("Clip 1").getBoundsInRoot()
+        // About a tenth of a second, so the start goes back to the copy point it came from.
+        compose.onNodeWithContentDescription("Start of clip 1").performTouchInput { swipeRight(centerX, centerX + 70) }
+        compose.waitForIdle()
+        assertEquals(0L, m.project!!.clips[0].start)
+        assertEquals(before, compose.onNodeWithContentDescription("Clip 1").getBoundsInRoot())
+    }
+
     @Test fun textAndMusic() {
         editor()
         compose.onNodeWithText("Text").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Size").assertExists()
         val id = m.project!!.captions.single().id
+        compose.onNodeWithText("Pacifico").performScrollTo().performClick()
+        compose.onNodeWithText("Italic").performScrollTo().performClick()
+        assertEquals(Lettering.PACIFICO to true, m.project!!.captions[0].let { it.font to it.italic })
+        val before = m.project!!.captions[0].size
+        compose.onNodeWithContentDescription("Text size").performTouchInput { swipeRight(centerX, right) }
+        compose.waitForIdle()
+        assertTrue(m.project!!.captions[0].size > .5f)
+        compose.runOnIdle { m.undo() }
+        assertEquals(before, m.project!!.captions[0].size)
+        // Two fingers on the picture.
+        compose.onNodeWithContentDescription("Preview").performTouchInput { pinch(center - Offset(40f, 0f), center - Offset(80f, 0f), center + Offset(40f, 0f), center + Offset(80f, 0f)) }
+        compose.waitForIdle()
+        assertEquals(before * 2, m.project!!.captions[0].size, before * .3f)
         compose.runOnIdle { m.change { it.editCaption(id) { c -> c.copy(text = "My holiday") }.copy(music = Music("file:///song.mp3", "Song", 60_000_000)) } }
         shot("text")
         assertFalse(m.plan(Settings())!!.exact)
@@ -168,6 +213,20 @@ class AppTest {
         shot("music")
         compose.onNodeWithText("Remove").performClick()
         assertEquals(null, m.project!!.music)
+    }
+
+    @Test fun aspectRatio() {
+        editor()
+        compose.onNodeWithText("Aspect ratio").performScrollTo().performClick()
+        compose.onNodeWithText("16:9").performClick()
+        compose.onNodeWithText("Video size: 1422 × 800").assertExists()
+        shot("frame-whole")
+        compose.onNodeWithText("Fill, cut off edges").performClick()
+        compose.onNodeWithText("Video size: 360 × 202").assertExists()
+        shot("frame-fill")
+        assertEquals(listOf("Aspect ratio"), m.plan(Settings())!!.pictureReasons)
+        compose.onNodeWithText("Original").performClick()
+        assertTrue(m.plan(Settings())!!.exact)
     }
 
     @Test fun cropScreen() {

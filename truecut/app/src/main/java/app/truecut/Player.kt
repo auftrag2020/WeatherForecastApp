@@ -10,10 +10,16 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException
+import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import app.truecut.edit.Clip
 import app.truecut.edit.Music
 import app.truecut.edit.Project
+import app.truecut.media.Probe
+import java.util.concurrent.CopyOnWriteArraySet
 import kotlin.math.abs
 
 /** What the editor screen needs from the preview. */
@@ -43,22 +49,41 @@ class ClipPlayer(context: Context) : Preview {
     private var project = Project(0, "")
     private var pieces: List<Triple<String, Long, Long>> = emptyList()
     private var song: Music? = null
+    /** The clip that is loaded in full at the moment, because an edge is dragged and may go past where it was. */
+    private var whole: Int? = null
+
+    /** Decoders of the phone that broke down on the clip that is playing. */
+    private val broken = CopyOnWriteArraySet<String>()
+    private fun decoders(mime: String, secure: Boolean, tunneling: Boolean): List<MediaCodecInfo> {
+        val all = MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneling)
+        return all.filter { it.name !in broken }.ifEmpty { all }
+    }
 
     private val sound = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build()
-    private val video = ExoPlayer.Builder(context).setAudioAttributes(sound, true).setHandleAudioBecomingNoisy(true).build()
+    private val video = ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true).setMediaCodecSelector(::decoders)).setAudioAttributes(sound, true).setHandleAudioBecomingNoisy(true).build()
     private val music = ExoPlayer.Builder(context).build()
 
     init {
         video.addListener(object : Player.Listener {
-            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) { dress(); syncMusic(false) }
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) { broken.clear(); dress(); syncMusic(false) }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 playing = isPlaying
                 // The music waits when the picture has to load.
                 if (isPlaying) syncMusic(true)
                 music.playWhenReady = isPlaying
             }
-            override fun onPlayerError(e: PlaybackException) { error = "The preview can't play this video (${e.errorCodeName})" }
+            override fun onPlayerError(e: PlaybackException) = recover(e)
+            override fun onRenderedFirstFrame() { error = null }
         })
+    }
+
+    /** One clip that the phone can't play must not stop the others: first another decoder gets a try, then the preview goes on with the next clip. */
+    private fun recover(e: PlaybackException) {
+        val decoder = generateSequence<Throwable>(e) { it.cause }.filterIsInstance<MediaCodecDecoderException>().firstOrNull()?.codecInfo?.name
+        val i = video.currentMediaItemIndex
+        if (decoder != null && broken.add(decoder)) { video.prepare(); return }
+        error = "This phone can't show clip ${i + 1} in the preview (${e.errorCodeName})"
+        if (video.playWhenReady && i < project.clips.lastIndex) { video.seekTo(i + 1, 0); video.prepare() } else video.pause()
     }
 
     override fun attach(view: TextureView) = video.setVideoTextureView(view)
@@ -76,12 +101,11 @@ class ClipPlayer(context: Context) : Preview {
         val at = now()
         this.project = project
         val new = project.clips.map { Triple(it.uri, it.start, it.end) }
-        if (new != pieces) {
+        if (new != pieces || whole != null) {
+            whole = null
             pieces = new
             error = null
-            video.setMediaItems(new.map { (uri, start, end) ->
-                MediaItem.Builder().setUri(uri).setClippingConfiguration(MediaItem.ClippingConfiguration.Builder().setStartPositionUs(start).setEndPositionUs(end).build()).build()
-            }, false)
+            video.setMediaItems(new.map(::item), false)
             seek(at)
             video.prepare()
         }
@@ -89,7 +113,7 @@ class ClipPlayer(context: Context) : Preview {
             val m = project.music
             if (m == null) music.clearMediaItems() else {
                 music.setMediaItem(
-                    MediaItem.Builder().setUri(m.uri).setClippingConfiguration(MediaItem.ClippingConfiguration.Builder().setStartPositionUs(m.from).setEndPositionUs(m.length).build()).build(),
+                    MediaItem.Builder().setUri(Probe.source(m.uri)).setClippingConfiguration(MediaItem.ClippingConfiguration.Builder().setStartPositionUs(m.from).setEndPositionUs(m.length).build()).build(),
                 )
                 music.repeatMode = if (m.loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
                 music.prepare()
@@ -102,23 +126,48 @@ class ClipPlayer(context: Context) : Preview {
         dress()
     }
 
+    private fun item(piece: Triple<String, Long, Long>) = MediaItem.Builder().setUri(Probe.source(piece.first))
+        .setClippingConfiguration(MediaItem.ClippingConfiguration.Builder().setStartPositionUs(piece.second).setEndPositionUs(piece.third).build()).build()
+
     override fun now(): Long {
         val i = video.currentMediaItemIndex
         val c = project.clips.getOrNull(i) ?: return 0
-        return project.startOf(i) + c.toTimeline(video.currentPosition * 1000).coerceIn(0, c.length)
+        val skipped = if (whole == i) c.start else 0
+        return project.startOf(i) + c.toTimeline(video.currentPosition * 1000 - skipped).coerceIn(0, c.length)
     }
 
     override fun seek(time: Long) {
         val (i, source) = project.at(time) ?: return
-        peek(i, source)
+        val c = project.clips[i]
+        trimmed()
+        go(i, source - c.start, c.end - c.start)
         syncMusic(true)
+    }
+
+    private fun go(clip: Int, position: Long, length: Long) {
+        // After an error the player has to be started again.
+        if (video.playbackState == Player.STATE_IDLE && pieces.isNotEmpty()) { error = null; video.prepare() }
+        // Just before the end, because at the end there is no picture left.
+        video.seekTo(clip, position.coerceIn(0, maxOf(0, length - 20_000)) / 1000)
+        dress()
+    }
+
+    /** Ends what [peek] started. */
+    private fun trimmed() {
+        val i = whole ?: return
+        whole = null
+        pieces.getOrNull(i)?.let { video.replaceMediaItem(i, item(it)) }
     }
 
     override fun peek(clip: Int, sourceTime: Long) {
         val c = project.clips.getOrNull(clip) ?: return
-        // Just before the end, because at the end there is no picture left.
-        video.seekTo(clip, (sourceTime - c.start).coerceIn(0, maxOf(0, c.end - c.start - 20_000)) / 1000)
-        dress()
+        video.pause()
+        if (whole != clip) {
+            trimmed()
+            whole = clip
+            video.replaceMediaItem(clip, MediaItem.fromUri(Probe.source(c.uri)))
+        }
+        go(clip, sourceTime, Probe.facts(c.uri)?.length ?: c.end)
     }
 
     private fun syncMusic(force: Boolean) {
@@ -132,6 +181,7 @@ class ClipPlayer(context: Context) : Preview {
     }
 
     override fun play() {
+        if (whole != null) seek(project.startOf(whole!!))
         if (video.playbackState == Player.STATE_ENDED || now() >= project.length - 60_000) seek(0)
         if (video.playbackState == Player.STATE_IDLE) { error = null; video.prepare() }
         video.play()

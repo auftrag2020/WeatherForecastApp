@@ -33,6 +33,12 @@ class Note(val text: String, val action: String? = null, val run: () -> Unit = {
 
 enum class Edge { START, END }
 
+/** Whether a cut may move to a place where the original data can be kept. NEAR only allows a distance that is hardly noticed. */
+enum class Snap { NEAR, NEVER, ALWAYS }
+
+/** Microseconds. */
+private const val NEAR = 300_000L
+
 class EditorModel(app: Application) : AndroidViewModel(app) {
     private val store = ProjectStore(File(app.filesDir, "projects"))
     val settings = SettingsStore.get(app)
@@ -61,7 +67,12 @@ class EditorModel(app: Application) : AndroidViewModel(app) {
     val clip get() = project?.clips?.firstOrNull { it.id == selected }
     val caption get() = project?.captions?.firstOrNull { it.id == selected }
 
-    init { refresh() }
+    init {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { Probe.tidy(app, store.list().flatMap { p -> p.clips.map { it.uri } + listOfNotNull(p.music?.uri) }) }
+            refresh()
+        }
+    }
 
     fun refresh() { viewModelScope.launch { projects = withContext(Dispatchers.IO) { store.list() } } }
 
@@ -172,23 +183,23 @@ class EditorModel(app: Application) : AndroidViewModel(app) {
     /** Cuts only move to copy points while everything else in the project still allows the picture to be copied. */
     private fun snapping() = settings.value.snap && plan(settings.value)?.exact == true
 
-    fun split(exactly: Boolean = false) {
+    fun split(to: Snap = Snap.NEAR) {
         val p = project ?: return
         val (i, at) = p.at(time) ?: return
         val c = p.clips[i]
         val keyframes = Probe.facts(c.uri)?.video?.keyframes
-        val wanted = if (exactly || keyframes == null || !snapping()) at else nearestKeyframe(keyframes, at, c.start + SHORTEST, c.end - SHORTEST) ?: at
+        val free = if (keyframes == null || !snapping()) null else nearestKeyframe(keyframes, at, c.start + SHORTEST, c.end - SHORTEST)
+        val wanted = if (free != null && (to == Snap.ALWAYS || to == Snap.NEAR && abs(free - at) <= NEAR * c.speed)) free else at
         val new = p.split(c.id, wanted)
         if (new == null) { note = Note("Move the playhead further into the clip to split it"); return }
         val before = time
         change { new }
         time = new.startOf(i + 1)
         selected = new.clips[i + 1].id
-        val moved = abs(wanted - at) / c.speed
-        if (moved > 50_000) note = Note("Cut moved by ${seconds(moved.toLong())} so nothing is re-encoded", "Cut exactly") { undo(); time = before; split(exactly = true) }
+        tell("Cut", free, at, wanted, c.speed, to) { undo(); time = before; split(it) }
     }
 
-    fun trim(id: Long, edge: Edge, to: Long, exactly: Boolean = false) {
+    fun trim(id: Long, edge: Edge, to: Long, snap: Snap = Snap.NEAR) {
         val p = project ?: return
         val i = p.clips.indexOfFirst { it.id == id }
         val c = p.clips.getOrNull(i) ?: return
@@ -196,12 +207,20 @@ class EditorModel(app: Application) : AndroidViewModel(app) {
         val limits = if (edge == Edge.START) 0L..max(0, c.end - SHORTEST) else min(c.start + SHORTEST, facts.length)..facts.length
         val wanted = to.coerceIn(limits)
         // Only starts need a copy point. An end can be anywhere.
-        val at = if (edge == Edge.START && !exactly && snapping()) nearestKeyframe(facts.video!!.keyframes, wanted, limits.first, limits.last) ?: wanted else wanted
+        val free = if (edge == Edge.START && snapping()) nearestKeyframe(facts.video!!.keyframes, wanted, limits.first, limits.last) else null
+        val at = if (free != null && (snap == Snap.ALWAYS || snap == Snap.NEAR && abs(free - wanted) <= NEAR * c.speed)) free else wanted
         change { it.edit(id) { c -> if (edge == Edge.START) c.copy(start = at) else c.copy(end = at) } }
         val now = project!!
         time = if (edge == Edge.START) now.startOf(i) else max(now.startOf(i), now.startOf(i) + now.clips[i].length - 40_000)
-        val moved = abs(at - wanted) / c.speed
-        if (moved > 50_000) note = Note("Start moved by ${seconds(moved.toLong())} so nothing is re-encoded", "Trim exactly") { undo(); trim(id, edge, to, exactly = true) }
+        tell("Start", free, wanted, at, c.speed, snap) { undo(); trim(id, edge, to, it) }
+    }
+
+    /** Offers the other choice, when there is one: exactly where the person cut, or the closest place that keeps the original data. */
+    private fun tell(what: String, free: Long?, wanted: Long, got: Long, speed: Float, snap: Snap, again: (Snap) -> Unit) {
+        if (free == null || snap != Snap.NEAR) return
+        val apart = (abs(free - wanted) / speed).toLong()
+        if (got != wanted) { if (apart > 50_000) note = Note("$what moved by ${seconds(apart)} so nothing is re-encoded", "Cut exactly") { again(Snap.NEVER) } }
+        else if (apart > 0) note = Note("Cut exactly here, so the video will be re-encoded", "Move by ${seconds(apart)} to avoid that") { again(Snap.ALWAYS) }
     }
 
     /** Moves every start to the closest copy point, so that the picture can be copied. */
@@ -223,7 +242,11 @@ class EditorModel(app: Application) : AndroidViewModel(app) {
         val p = project ?: return
         val id = p.newId()
         val from = time.coerceAtMost(max(0, p.length - 1_000_000))
-        change { it.copy(captions = it.captions + clampCaption(Caption(id, "Text", from, from + 3_000_000), p.length)) }
+        val new = clampCaption(Caption(id, "Text", from, from + 3_000_000), p.length)
+        // Not on top of a text that is seen at the same time.
+        val taken = p.captions.filter { it.start < new.end && it.end > new.start }.map { it.y }
+        val y = listOf(.8f, .65f, .5f, .35f, .2f).firstOrNull { y -> taken.none { abs(it - y) < .1f } } ?: new.y
+        change { it.copy(captions = it.captions + new.copy(y = y)) }
         selected = id
         time = project!!.captions.last().start
     }

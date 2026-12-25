@@ -64,7 +64,7 @@ object Copier {
         private fun open(): Boolean {
             val piece = pieces.getOrNull(++index) ?: return false
             extractor = MediaExtractorCompat(context).also { e ->
-                e.setDataSource(context, Uri.parse(piece.uri), null)
+                e.setDataSource(context, Uri.parse(Probe.source(piece.uri)), null)
                 val track = (0 until e.trackCount).first { e.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith(type) == true }
                 e.selectTrack(track)
                 if (piece.start > 0) e.seekTo(piece.start, MediaExtractorCompat.SEEK_TO_PREVIOUS_SYNC)
@@ -76,7 +76,7 @@ object Copier {
     }
 
     /** Blocking. [rotation] is what a player turns the picture by. [progress] gets values from 0 to 1 and may throw to stop. */
-    fun write(context: Context, output: FileOutputStream, video: CopyTrack, sound: CopyTrack?, rotation: Int, length: Long, progress: (Float) -> Unit) {
+    fun write(context: Context, output: FileOutputStream, video: CopyTrack?, sound: CopyTrack?, rotation: Int, length: Long, progress: (Float) -> Unit) {
         val tracks = listOfNotNull(video, sound)
         val readers = tracks.map { Reader(context, if (it === video) "video/" else "audio/", it.pieces) }
         try {
@@ -92,12 +92,12 @@ object Copier {
                     val s = readers[i].sample!!
                     muxer.writeSampleData(ids[i], s.data, BufferInfo(s.time, s.data.remaining(), s.flags))
                     last[i] = maxOf(last[i], s.time)
-                    if (written++ % 50 == 0) progress((s.time.toFloat() / length).coerceIn(0f, 1f))
+                    if (written++ % 50 == 0) progress((if (length > 0) s.time.toFloat() / length else 0f).coerceIn(0f, 1f))
                     readers[i].advance()
                 }
-                check(last[0] >= 0) { "There is no picture in the chosen part" }
+                check(last[0] >= 0) { if (video == null) "There is no sound in this file" else "There is no picture in the chosen part" }
                 // Says how long the last picture stays.
-                if (length > last[0]) muxer.writeSampleData(ids[0], ByteBuffer.allocateDirect(0), BufferInfo(length, 0, C.BUFFER_FLAG_END_OF_STREAM))
+                if (video != null && length > last[0]) muxer.writeSampleData(ids[0], ByteBuffer.allocateDirect(0), BufferInfo(length, 0, C.BUFFER_FLAG_END_OF_STREAM))
             }
         } finally { readers.forEach { it.close() } }
     }

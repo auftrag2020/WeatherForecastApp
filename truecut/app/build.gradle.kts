@@ -12,8 +12,8 @@ android {
         applicationId = "app.truecut"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     // The key is not part of this public repository. It is the same key as StundenBlick and OrbRec, so one pair of repository secrets covers all of them.

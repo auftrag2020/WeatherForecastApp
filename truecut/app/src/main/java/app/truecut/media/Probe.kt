@@ -19,14 +19,25 @@ import androidx.media3.extractor.ExtractorOutput
 import androidx.media3.extractor.PositionHolder
 import androidx.media3.extractor.SeekMap
 import androidx.media3.extractor.TrackOutput
+import androidx.media3.extractor.mkv.MatroskaExtractor
+import androidx.media3.extractor.mp4.FragmentedMp4Extractor
+import androidx.media3.extractor.mp4.Mp4Extractor
 import androidx.media3.muxer.Mp4Muxer
 import app.truecut.edit.MediaFacts
 import app.truecut.edit.SoundFacts
 import app.truecut.edit.VideoFacts
+import app.truecut.edit.codecLabel
+import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
-class Media(val facts: MediaFacts, val video: Format?, val sound: Format?) {
+class Media(
+    val facts: MediaFacts, val video: Format?, val sound: Format?,
+    /** Where the data is read from, when that is not the file itself. */
+    val source: String? = null,
+) {
     /** Sound data at the start of some files only warms up the decoder and is not part of the video's time. */
     val soundDelay: Long get() = sound?.let { if (it.encoderDelay > 0 && it.sampleRate > 0) it.encoderDelay * 1_000_000L / it.sampleRate else 0 } ?: 0
 }
@@ -38,8 +49,50 @@ object Probe {
     fun known(uri: String): Media? = known[uri]
     fun facts(uri: String): MediaFacts? = known[uri]?.facts
 
+    /** The file to open for a video. */
+    fun source(uri: String): String = known[uri]?.source ?: uri
+
     /** Blocking. Throws an [IOException] with a message for people when the file can't be used. */
-    fun read(context: Context, uri: String): Media = known[uri] ?: probe(context, Uri.parse(uri)).also { known[uri] = it }
+    fun read(context: Context, uri: String): Media = known[uri] ?: open(context, uri).also { known[uri] = it }
+
+    private fun open(context: Context, uri: String): Media {
+        val copy = repaired(context, uri)
+        if (!copy.exists()) {
+            val (media, direct) = probe(context, Uri.parse(uri))
+            if (direct) return media
+            repair(context, uri, media, copy)
+        }
+        val source = Uri.fromFile(copy).toString()
+        val media = probe(context, Uri.fromFile(copy)).first
+        return Media(media.facts, media.video, media.sound, source)
+    }
+
+    /**
+     * Live recordings, streams and downloads often say neither how long they are nor where their complete pictures are, so
+     * they can't be cut. Their data is put into a proper MP4 as it is, without encoding, and the app works with that file.
+     */
+    private fun repair(context: Context, uri: String, media: Media, copy: File) {
+        val video = media.video
+        if (video != null && !media.facts.video!!.copies || media.sound != null && !media.facts.sound!!.copies)
+            throw IOException("This file has no index, and its format (${listOfNotNull(video, media.sound).joinToString { codecLabel(it.sampleMimeType ?: "") }}) can't be repaired")
+        copy.parentFile!!.mkdirs()
+        val new = File(copy.path + ".new")
+        try {
+            fun track(f: Format, delay: Long) = CopyTrack(f, listOf(Piece(uri, 0, Long.MAX_VALUE, 0, delay = delay)))
+            FileOutputStream(new).use { Copier.write(context, it, video?.let { v -> track(v, 0) }, media.sound?.let { a -> track(a, 0) }, media.facts.video?.rotation ?: 0, 0) {} }
+            if (!new.renameTo(copy)) throw IOException("The repaired video could not be saved")
+        } finally { new.delete() }
+    }
+
+    private fun folder(context: Context) = File(context.filesDir, "repaired")
+    private fun repaired(context: Context, uri: String) = File(folder(context), UUID.nameUUIDFromBytes(uri.toByteArray()).toString() + ".mp4")
+
+    /** Deletes repaired files that no project uses any more. */
+    fun tidy(context: Context, used: Collection<String>) {
+        val keep = used.map { repaired(context, it) }.toSet()
+        folder(context).listFiles()?.filter { it !in keep }?.forEach { it.delete() }
+        known.entries.removeIf { it.value.source != null && it.key !in used }
+    }
 
     private class Track(val type: Int) : TrackOutput {
         private val rest = DiscardingTrackOutput()
@@ -60,9 +113,11 @@ object Probe {
         val ready get() = ended && seekMap != null && tracks.values.all { it.format != null }
     }
 
-    private fun probe(context: Context, uri: Uri): Media {
+    /** What the headers say, and whether they say enough to work with the file directly. */
+    private fun probe(context: Context, uri: Uri): Pair<Media, Boolean> {
         val source = DefaultDataSource(context, false)
         val out = Output()
+        var indexed = false
         var size = C.LENGTH_UNSET.toLong()
         try {
             fun open(position: Long): DefaultExtractorInput {
@@ -82,6 +137,8 @@ object Probe {
                 Extractor.RESULT_END_OF_INPUT -> break
             }
             extractor.release()
+            // Other formats have no index, and media players only guess in them.
+            indexed = extractor.underlyingImplementation.let { it is Mp4Extractor || it is FragmentedMp4Extractor || it is MatroskaExtractor }
         } finally { source.close() }
         // Broken headers leave the format open; such a file could not be exported.
         val tracks = out.tracks.values.filter { it.format != null }
@@ -89,9 +146,11 @@ object Probe {
         val sound = tracks.firstOrNull { it.type == C.TRACK_TYPE_AUDIO }?.format
         val map = out.seekMap
         val length = map?.durationUs ?: C.TIME_UNSET
-        if (video == null && sound == null || length == C.TIME_UNSET || length <= 0) throw IOException("This file has no video or sound this app can read")
+        if (video == null && sound == null) throw IOException("This file has no video or sound this app can read")
         if (video != null && (video.width <= 0 || video.height <= 0)) throw IOException("This video says nothing about its size, so it can't be edited")
-        return Media(facts(video, sound, length, size, map!!), video, sound)
+        // Music only has to be played from a start, so there guessing is good enough.
+        val direct = length != C.TIME_UNSET && length > 0 && (video == null || indexed && map!!.isSeekable)
+        return Media(facts(video, sound, if (direct) length else 1, size, map ?: SeekMap.Unseekable(C.TIME_UNSET)), video, sound) to direct
     }
 
     private fun facts(video: Format?, sound: Format?, length: Long, size: Long, map: SeekMap): MediaFacts {
@@ -104,7 +163,7 @@ object Probe {
                 VideoFacts(
                     v.width, v.height, ((v.rotationDegrees % 360) + 360) % 360, if (v.frameRate > 0) v.frameRate else 30f, videoRate, v.sampleMimeType ?: "",
                     ColorInfo.isTransferHdr(v.colorInfo), key(v) + "${v.width}x${v.height} ${v.colorInfo}", v.sampleMimeType in Mp4Muxer.SUPPORTED_VIDEO_SAMPLE_MIME_TYPES,
-                    keyframes(map, length),
+                    if (map.isSeekable) keyframes(map, length) else longArrayOf(0), v.colorInfo?.colorTransfer ?: 0,
                 )
             },
             sound?.let { a ->

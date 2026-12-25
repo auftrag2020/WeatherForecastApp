@@ -5,7 +5,6 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
-import android.graphics.Typeface
 import android.text.Layout
 import android.text.SpannableString
 import android.text.StaticLayout
@@ -16,12 +15,12 @@ import kotlin.math.ceil
 import kotlin.math.min
 
 /** Draws the texts, the same way for the preview and for the finished video. */
-object Texts {
+class Texts(private val fonts: Fonts) {
     class Laid(val layout: StaticLayout, val box: RectF, val paint: TextPaint, val size: Float)
 
     fun lay(c: Caption, width: Float, height: Float): Laid {
         val size = c.size * min(width, height)
-        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = size; color = c.color; typeface = Typeface.create("sans-serif", Typeface.BOLD) }
+        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = size; color = c.color; typeface = fonts.of(c) }
         val room = (width * .94f - size * .6f).coerceAtLeast(1f)
         val wide = ceil(c.text.split('\n').maxOf { paint.measureText(it) }).coerceIn(1f, room).toInt()
         val layout = StaticLayout.Builder.obtain(c.text, 0, c.text.length, paint, wide).setAlignment(Layout.Alignment.ALIGN_CENTER).setIncludePad(false).build()
@@ -48,7 +47,7 @@ object Texts {
 }
 
 /** The texts as a layer over the finished video. A text overlay, because that is the kind Media3 can also put on HDR pictures. */
-class TextLayer(private val captions: List<Caption>, private val width: Int, private val height: Int) : TextOverlay() {
+class TextLayer(private val texts: Texts, private val captions: List<Caption>, private val width: Int, private val height: Int) : TextOverlay() {
     private var shown: List<Caption>? = null
     private var bitmap: Bitmap? = null
 
@@ -60,7 +59,7 @@ class TextLayer(private val captions: List<Caption>, private val width: Int, pri
         // Always a new bitmap, because the previous one may still be on its way to the graphics chip.
         return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { b ->
             val canvas = Canvas(b)
-            now.forEach { Texts.draw(canvas, it, width.toFloat(), height.toFloat()) }
+            now.forEach { texts.draw(canvas, it, width.toFloat(), height.toFloat()) }
             shown = now
             bitmap = b
         }

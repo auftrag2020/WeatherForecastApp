@@ -4,6 +4,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 const val H264 = "video/avc"
 const val H265 = "video/hevc"
@@ -17,6 +18,8 @@ class VideoFacts(
     val copies: Boolean,
     /** Times at which a cut needs no re-encoding, in order. */
     val keyframes: LongArray,
+    /** The kind of HDR, because two different kinds can't be mixed. */
+    val transfer: Int = 0,
 ) {
     val shownWidth get() = if (rotation % 180 == 0) width else height
     val shownHeight get() = if (rotation % 180 == 0) height else width
@@ -48,6 +51,8 @@ data class ExportPlan(
     val mimes: List<String>,
     val bitrate: Int,
     val hdr: Boolean,
+    /** HDR clips have to become normal ones, because not all clips are HDR of the same kind. */
+    val flatten: Boolean,
     /** For a copied picture: what a player turns it by. */
     val rotation: Int,
     val soundBitrate: Int,
@@ -64,7 +69,24 @@ fun shownSize(c: Clip, v: VideoFacts): Pair<Int, Int> {
 
 /** The finished picture is as large as the largest clip, so no clip loses pixels unless the shapes differ. */
 fun canvas(p: Project, facts: (String) -> MediaFacts?): Pair<Int, Int> =
-    p.clips.mapNotNull { c -> facts(c.uri)?.video?.let { shownSize(c, it) } }.maxByOrNull { it.first.toLong() * it.second } ?: (1920 to 1080)
+    p.clips.mapNotNull { c -> facts(c.uri)?.video?.let { framed(shownSize(c, it), p.frame) } }.maxByOrNull { it.first.toLong() * it.second } ?: (1920 to 1080)
+
+/** How large the finished picture has to be so that a clip isn't scaled in it. */
+private fun framed(size: Pair<Int, Int>, frame: Frame?): Pair<Int, Int> {
+    val (w, h) = size
+    val r = frame?.ratio ?: return size
+    // A clip that already has this shape, give or take a rounded pixel, stays exactly as large as it is.
+    if (abs(w - h * r) <= 2 || abs(h - w / r) <= 2) return size
+    // Filling cuts something off the clip, bars are added around it.
+    val wider = r > w / h.toFloat()
+    val wide = if (wider == frame.fill) w.toDouble() else h * r.toDouble()
+    val high = wide / r
+    // Bars around a 4K video can make a picture that no phone can encode. Only then everything gets smaller.
+    val scale = min(1.0, min(max(4096, max(w, h)) / max(wide, high), sqrt(max(3840.0 * 2304, w.toDouble() * h) / (wide * high))))
+    return even(wide * scale) to even(high * scale)
+}
+
+private fun even(size: Double) = max(16, (size / 2).roundToInt() * 2)
 
 fun onKeyframe(c: Clip, v: VideoFacts) = v.keyframes.binarySearch(c.start) >= 0
 
@@ -92,6 +114,9 @@ fun plan(p: Project, codec: CodecChoice, fidelity: Fidelity, facts: (String) -> 
     if (p.clips.indices.any { (videos[it].rotation + p.clips[it].turns * 90) % 360 != (first.rotation + p.clips[0].turns * 90) % 360 }) why += "The clips are turned differently"
     if (p.captions.isNotEmpty()) why += "Text"
 
+    val (w, h) = canvas(p, facts)
+    if (p.frame != null && p.clips.indices.any { shownSize(p.clips[it], videos[it]) != w to h }) why += "Aspect ratio"
+
     val whySound = LinkedHashSet<String>()
     val heard = p.clips.indices.map { media[it].sound != null && p.clips[it].volume > 0f }
     val anySound = heard.any { it } || (p.music != null && p.music.volume > 0f)
@@ -105,9 +130,9 @@ fun plan(p: Project, codec: CodecChoice, fidelity: Fidelity, facts: (String) -> 
         if (sounds.filterNotNull().distinctBy { it.key }.size > 1) whySound += "The clips have different sound formats"
     }
 
-    val (w, h) = canvas(p, facts)
     val fps = videos.maxOf { it.fps }
-    val hdr = videos.any { it.hdr }
+    val hdr = videos.all { it.hdr && it.transfer == first.transfer }
+    val flatten = !hdr && videos.any { it.hdr }
     // The most demanding clip sets the bitrate. H.264 needs about 1.5 times as much as the newer codecs for the same picture.
     val needed = videos.maxOf { v -> v.bitrate * (if (v.mime == H264) 1.0 else 1.5) }
     val same = if (first.mime == H264 && !hdr) H264 else H265
@@ -125,7 +150,7 @@ fun plan(p: Project, codec: CodecChoice, fidelity: Fidelity, facts: (String) -> 
     val pictureBytes = if (picture == Way.ENCODE) bitrate / 8.0 * seconds else p.clips.indices.sumOf { videos[it].bitrate / 8.0 * (p.clips[it].end - p.clips[it].start) / 1e6 }
     val soundBytes = when (sound) { Way.NONE -> 0.0; Way.ENCODE -> soundBitrate / 8.0 * seconds; Way.COPY -> media.maxOf { it.sound?.bitrate ?: 0 } / 8.0 * seconds }
     return ExportPlan(
-        picture, why.toList(), sound, whySound.toList(), w, h, fps, mimes, bitrate, hdr,
+        picture, why.toList(), sound, whySound.toList(), w, h, fps, mimes, bitrate, hdr, flatten,
         (first.rotation + p.clips[0].turns * 90) % 360, soundBitrate, (pictureBytes + soundBytes).toLong(),
     )
 }
@@ -145,13 +170,13 @@ fun colorMatrix(t: Tone, linearHdr: Boolean = false): Array<FloatArray> {
     return Array(3) { row -> FloatArray(4) { col -> if (col == 3) offset else gain * (weights[col] * (1 - s) + if (row == col) s else 0f) } }
 }
 
-/** Where the whole, turned but uncropped picture has to go so that its cropped part fills the box as far as its shape allows. */
+/** Where the whole, turned but uncropped picture has to go so that its cropped part fills the box as far as its shape allows, or all of it. */
 class Fit(val scale: Float, val centerX: Float, val centerY: Float, val width: Float, val height: Float)
 
-fun fit(fullWidth: Float, fullHeight: Float, crop: Area, boxWidth: Float, boxHeight: Float): Fit {
+fun fit(fullWidth: Float, fullHeight: Float, crop: Area, boxWidth: Float, boxHeight: Float, fill: Boolean = false): Fit {
     val w = fullWidth * crop.width
     val h = fullHeight * crop.height
-    val scale = min(boxWidth / w, boxHeight / h)
+    val scale = if (fill) max(boxWidth / w, boxHeight / h) else min(boxWidth / w, boxHeight / h)
     return Fit(
         scale,
         boxWidth / 2 + (.5f - (crop.left + crop.right) / 2) * fullWidth * scale,

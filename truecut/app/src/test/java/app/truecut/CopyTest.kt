@@ -6,6 +6,8 @@ import app.truecut.edit.Caption
 import app.truecut.edit.Clip
 import app.truecut.edit.CodecChoice
 import app.truecut.edit.Fidelity
+import app.truecut.edit.Frame
+import app.truecut.edit.Lettering
 import app.truecut.edit.Music
 import app.truecut.edit.Project
 import app.truecut.edit.Tone
@@ -84,11 +86,26 @@ class CopyTest {
         assertEquals(2 * read("silent.mp4").facts.length / 1e6, r.length / 1e6, .05)
     }
 
+    /** Live recordings and streams. Each file holds the first pictures of screen120.mp4. */
+    @Test fun filesWithoutAnIndexAreRepaired() {
+        for (name in listOf("fragments.mp4", "live.mkv", "stream.ts")) {
+            val m = read(name)
+            assertEquals(name, 2.0, m.facts.length / 1e6, .05)
+            assertTrue(name, m.facts.video!!.keyframes.size in 4..5)
+            assertEquals(name, 120f, m.facts.video!!.fps, 2f)
+            val made = export("repaired", Clip(1, uri(name), nearestKeyframe(m.facts.video!!.keyframes, 500_000, 0, 2_000_000)!!, m.facts.length)).facts
+            assertEquals(name, 1.5, made.length / 1e6, .05)
+        }
+        Probe.tidy(app, emptyList())
+        assertTrue(File(app.filesDir, "repaired").list()!!.isEmpty())
+    }
+
     @Test fun projectsSurviveSaving() {
         val folder = File(app.filesDir, "p")
         val p = Project(
             7, "Ünïcode \"x\"", 5, listOf(Clip(1, "content://a", 1, 2_000_000, .25f, .5f, 3, true, Area(.1f, .2f, .3f, .4f), Tone(.1f, -.2f, .3f))),
-            listOf(Caption(2, "a\nb", 3, 4, .1f, .2f, .3f, 5, false)), Music("content://m", "m", 9, .7f, 2, false),
+            listOf(Caption(2, "a\nb", 3, 4, .1f, .2f, .3f, 5, false, Lettering.LOBSTER, false, true)), Music("content://m", "m", 9, .7f, 2, false),
+            Frame(9, 16, true),
         )
         assertEquals(p, projectFromJson(p.toJson()))
         ProjectStore(folder).save(p)
