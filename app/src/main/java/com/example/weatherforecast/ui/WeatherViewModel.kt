@@ -4,10 +4,13 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.weatherforecast.data.BrightSkyClient
+import com.example.weatherforecast.data.CurrentWeather
 import com.example.weatherforecast.data.DailyForecast
 import com.example.weatherforecast.data.LocationProvider
 import com.example.weatherforecast.data.Place
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,6 +20,8 @@ import kotlinx.coroutines.launch
 data class WeatherUiState(
     val place: Place? = null,
     val days: List<DailyForecast> = emptyList(),
+    /** Current observed weather; null if not loaded or unavailable. */
+    val current: CurrentWeather? = null,
     val stationName: String? = null,
     val loading: Boolean = false,
     val error: String? = null,
@@ -77,11 +82,18 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun fetch(place: Place) {
         _state.update { it.copy(place = place, loading = true, error = null, needsPlaceChoice = false) }
-        runCatching { client.fetchForecast(place.latitude, place.longitude) }
+        // Current conditions are a bonus: if they fail, the forecast still shows.
+        val (forecast, current) = coroutineScope {
+            val f = async { runCatching { client.fetchForecast(place.latitude, place.longitude) } }
+            val c = async { runCatching { client.fetchCurrent(place.latitude, place.longitude) }.getOrNull() }
+            f.await() to c.await()
+        }
+        forecast
             .onSuccess { result ->
                 _state.update {
                     it.copy(
                         days = result.days,
+                        current = current,
                         stationName = result.stationName,
                         loading = false,
                         error = if (result.days.isEmpty()) "No forecast available for this place." else null,

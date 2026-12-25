@@ -80,4 +80,29 @@ class BrightSkyParserTest {
         assertEquals(0, result.days.size)
         assertNull(result.stationName)
     }
+
+    @Test
+    fun parsesCurrentWeather() {
+        val json = """
+            {"weather":{"source_id":303711,"timestamp":"2026-12-25T19:30:00+01:00","condition":"snow",
+              "precipitation_60":0.8,"wind_speed_10":6.5,"temperature":-0.4,"icon":"snow"},
+             "sources":[{"id":254907,"station_name":"Potsdam"},{"id":303711,"station_name":"Berlin-Tempelhof"}]}
+        """.trimIndent()
+        val now = BrightSkyParser.parseCurrent(json)
+        assertEquals(-0.4, now.temperatureC!!, 0.001)
+        assertEquals("❄️ Snowing", now.precipitationText)
+        assertEquals(0.8, now.precipitationLastHourMm!!, 0.001)
+        assertEquals("Berlin-Tempelhof", now.stationName)
+        // Measured rain beats a "cloudy" icon.
+        assertEquals("🌧️", now.copy(precipitationState = "rain", icon = "cloudy").emoji)
+    }
+
+    @Test
+    fun dryCurrentWeatherSaysNoRain() {
+        val json = """{"weather":{"timestamp":"2026-12-25T19:30:00+01:00","condition":"dry","temperature":6.3,"icon":"cloudy"},"sources":[]}"""
+        val now = BrightSkyParser.parseCurrent(json)
+        assertEquals("No rain or snow", now.precipitationText)
+        assertEquals("☁️", now.emoji)
+        assertNull(now.stationName)
+    }
 }
