@@ -29,6 +29,17 @@ class BrightSkyClient(private val baseUrl: String = "https://api.brightsky.dev")
         BrightSkyParser.parse(body, zone, today, days)
     }
 
+    /** Latest observation from the nearest DWD station. */
+    suspend fun fetchCurrent(
+        latitude: Double,
+        longitude: Double,
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): CurrentWeather = withContext(Dispatchers.IO) {
+        val tz = URLEncoder.encode(zone.id, "UTF-8")
+        val url = String.format(Locale.US, "%s/current_weather?lat=%.4f&lon=%.4f&tz=%s", baseUrl, latitude, longitude, tz)
+        BrightSkyParser.parseCurrent(get(url))
+    }
+
     internal fun buildUrl(lat: Double, lon: Double, from: LocalDate, until: LocalDate, zone: ZoneId): String {
         val tz = URLEncoder.encode(zone.id, "UTF-8")
         return String.format(

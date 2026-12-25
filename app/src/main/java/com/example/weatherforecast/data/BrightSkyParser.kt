@@ -22,6 +22,26 @@ object BrightSkyParser {
         )
     }
 
+    /** Parses a `/current_weather` response. */
+    fun parseCurrent(json: String): CurrentWeather {
+        val root = JSONObject(json)
+        val w = root.getJSONObject("weather")
+        val sources = root.optJSONArray("sources")
+        val sourceId = w.optLong("source_id")
+        val station = (0 until (sources?.length() ?: 0)).mapNotNull { sources?.optJSONObject(it) }
+            .let { list -> list.firstOrNull { it.optLong("id") == sourceId } ?: list.firstOrNull() }
+            ?.optStringOrNull("station_name")
+        return CurrentWeather(
+            timestamp = OffsetDateTime.parse(w.getString("timestamp")),
+            temperatureC = w.optDoubleOrNull("temperature"),
+            precipitationState = w.optStringOrNull("condition"),
+            icon = w.optStringOrNull("icon"),
+            precipitationLastHourMm = w.optDoubleOrNull("precipitation_60"),
+            windSpeedKmh = w.optDoubleOrNull("wind_speed_10"),
+            stationName = station,
+        )
+    }
+
     fun parseHourly(root: JSONObject): List<HourlyRecord> {
         val weather = root.optJSONArray("weather") ?: return emptyList()
         return (0 until weather.length()).mapNotNull { i ->

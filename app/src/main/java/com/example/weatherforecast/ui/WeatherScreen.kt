@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -32,9 +33,11 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.weatherforecast.data.Condition
+import com.example.weatherforecast.data.CurrentWeather
 import com.example.weatherforecast.data.DailyForecast
 import com.example.weatherforecast.data.Place
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.temporal.ChronoUnit
 import java.time.format.DateTimeFormatter
@@ -96,6 +99,7 @@ private fun ForecastList(state: WeatherUiState, onOpenDay: (LocalDate) -> Unit) 
     ) {
         if (state.loading) item { Text("Updating…", style = MaterialTheme.typography.bodySmall) }
         state.error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
+        state.current?.let { now -> item(key = "now") { NowCard(now) } }
         items(state.days, key = { it.date.toString() }) { day -> DayCard(day) { onOpenDay(day.date) } }
         item {
             Text(
@@ -137,6 +141,36 @@ private fun DayCard(day: DailyForecast, onClick: () -> Unit) {
                 Text(temp(day.maxTempC), style = MaterialTheme.typography.titleLarge)
                 Text(temp(day.minTempC), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+        }
+    }
+}
+
+@Composable
+private fun NowCard(now: CurrentWeather) {
+    Card(
+        Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+    ) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(now.emoji, fontSize = 48.sp)
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Right now", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(now.precipitationText, style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    buildString {
+                        now.precipitationLastHourMm?.takeIf { it > 0 }?.let {
+                            append(String.format(Locale.getDefault(), "%.1f mm last hour · ", it))
+                        }
+                        now.windSpeedKmh?.let { append("wind ${it.roundToInt()} km/h · ") }
+                        append("measured ")
+                        append(now.timestamp.atZoneSameInstant(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm")))
+                        now.stationName?.let { append(", ").append(it) }
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Text(temp(now.temperatureC), fontSize = 40.sp, fontWeight = FontWeight.Light)
         }
     }
 }

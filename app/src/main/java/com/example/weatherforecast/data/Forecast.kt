@@ -26,6 +26,41 @@ data class DailyForecast(
     val hours: List<HourlyRecord> = emptyList(),
 )
 
+/** Latest observed conditions from the nearest DWD weather station (Bright Sky `/current_weather`). */
+data class CurrentWeather(
+    val timestamp: OffsetDateTime,
+    val temperatureC: Double?,
+    /** DWD precipitation state: dry, fog, rain, sleet, snow, hail, thunderstorm, or null if unknown. */
+    val precipitationState: String?,
+    val icon: String?,
+    val precipitationLastHourMm: Double?,
+    val windSpeedKmh: Double?,
+    val stationName: String?,
+) {
+    /**
+     * Symbol for right now. The station's measured precipitation wins over the cloud-based icon,
+     * so a rainy but "cloudy" observation still shows rain.
+     */
+    val emoji: String
+        get() = when (precipitationState) {
+            "rain", "sleet", "snow", "hail", "thunderstorm", "fog" -> Condition.fromIcon(precipitationState).emoji
+            else -> Condition.hourEmoji(icon)
+        }
+
+    /** Short answer to "is it raining or snowing right now?". */
+    val precipitationText: String
+        get() = when (precipitationState) {
+            "rain" -> "🌧️ Raining"
+            "snow" -> "❄️ Snowing"
+            "sleet" -> "🌨️ Sleet (rain and snow)"
+            "hail" -> "🧊 Hail"
+            "thunderstorm" -> "⛈️ Thunderstorm"
+            "fog" -> "🌫️ Foggy, no rain or snow"
+            "dry" -> "No rain or snow"
+            else -> Condition.fromIcon(icon).label
+        }
+}
+
 data class ForecastResult(
     val days: List<DailyForecast>,
     val stationName: String?,
