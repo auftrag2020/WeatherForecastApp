@@ -1,0 +1,98 @@
+package app.truecut
+
+import android.net.Uri
+import app.truecut.edit.Area
+import app.truecut.edit.Caption
+import app.truecut.edit.Clip
+import app.truecut.edit.CodecChoice
+import app.truecut.edit.Fidelity
+import app.truecut.edit.Music
+import app.truecut.edit.Project
+import app.truecut.edit.Tone
+import app.truecut.edit.nearestKeyframe
+import app.truecut.edit.plan
+import app.truecut.edit.projectFromJson
+import app.truecut.edit.toJson
+import app.truecut.media.Exporter
+import app.truecut.media.Media
+import app.truecut.media.Probe
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import java.io.File
+import java.io.FileOutputStream
+
+/** Exports small real videos without a phone. Only the copying can be tested this way, because encoders need one. */
+@RunWith(RobolectricTestRunner::class)
+class CopyTest {
+    private val app get() = RuntimeEnvironment.getApplication()
+    private val out = File("build/copies").apply { mkdirs() }
+
+    private fun uri(name: String) = Uri.fromFile(File("src/test/resources/$name")).toString()
+    private fun read(name: String) = Probe.read(app, uri(name))
+
+    private fun export(name: String, vararg clips: Clip): Media {
+        val p = Project(1, name, clips = clips.toList())
+        val plan = plan(p, CodecChoice.SAME, Fidelity.HIGH, Probe::facts)
+        assertTrue(plan.pictureReasons.toString(), plan.exact)
+        val file = File(out, "$name.mp4")
+        runBlocking { FileOutputStream(file).use { Exporter(app).write(p, plan, it, {}) } }
+        return Probe.read(app, Uri.fromFile(file).toString())
+    }
+
+    @Test fun readsTheHeaders() {
+        val m = read("screen120.mp4").facts
+        assertEquals(360 to 800, m.video!!.width to m.video!!.height)
+        assertEquals(120f, m.video!!.fps, .5f)
+        assertEquals(6, m.video!!.keyframes.size)
+        assertEquals(48000, m.sound!!.rate)
+    }
+
+    @Test fun aWholeVideoComesOutTheSame() {
+        val m = read("screen120.mp4").facts
+        val r = export("whole", Clip(1, uri("screen120.mp4"), 0, m.length)).facts
+        assertEquals(m.video!!.fps, r.video!!.fps, .1f)
+        assertArrayEquals(m.video!!.keyframes, r.video!!.keyframes)
+        assertEquals(m.length / 1e6, r.length / 1e6, .03)
+    }
+
+    @Test fun cutsAndJoins() {
+        val k = read("screen120.mp4").facts.video!!.keyframes
+        val r = export("cut", Clip(1, uri("screen120.mp4"), k[3], k[5]), Clip(2, uri("screen120.mp4"), 0, 700_000), Clip(3, uri("screen120.mp4"), k[1], k[2])).facts
+        assertEquals((k[5] - k[3] + 700_000 + k[2] - k[1]) / 1e6, r.length / 1e6, .03)
+        assertEquals(120f, r.video!!.fps, 1f)
+    }
+
+    @Test fun picturesOutOfOrderAndTurned() {
+        val m = read("camera.mp4").facts
+        assertEquals(90, m.video!!.rotation)
+        val k = m.video!!.keyframes
+        val start = nearestKeyframe(k, 1_000_000, 0, m.length)!!
+        val r = export("camera", Clip(1, uri("camera.mp4"), start, 2_500_000, turns = 1), Clip(2, uri("camera.mp4"), 0, 800_000, turns = 1)).facts
+        assertEquals(180, r.video!!.rotation)
+        assertEquals("video/hevc", r.video!!.mime)
+    }
+
+    @Test fun slowerIsOnlyALongerTime() {
+        val r = export("slow", Clip(1, uri("silent.mp4"), 0, read("silent.mp4").facts.length, speed = .5f)).facts
+        assertEquals(30f, r.video!!.fps, .5f)
+        assertEquals(2 * read("silent.mp4").facts.length / 1e6, r.length / 1e6, .05)
+    }
+
+    @Test fun projectsSurviveSaving() {
+        val folder = File(app.filesDir, "p")
+        val p = Project(
+            7, "Ünïcode \"x\"", 5, listOf(Clip(1, "content://a", 1, 2_000_000, .25f, .5f, 3, true, Area(.1f, .2f, .3f, .4f), Tone(.1f, -.2f, .3f))),
+            listOf(Caption(2, "a\nb", 3, 4, .1f, .2f, .3f, 5, false)), Music("content://m", "m", 9, .7f, 2, false),
+        )
+        assertEquals(p, projectFromJson(p.toJson()))
+        ProjectStore(folder).save(p)
+        File(folder, "8.json").writeText("broken")
+        assertEquals(listOf(p), ProjectStore(folder).list())
+    }
+}
