@@ -6,9 +6,11 @@ On your Android phone, tap the link above. When the download finishes, open the 
 (if Android asks, allow installs from your browser). The link always gets the newest version.
 
 **Also in this repository:** [StundenBlick](stundenblick/), an unofficial WebUntis timetable app with widgets
-and notifications ([download APK](https://github.com/auftrag2020/WeatherForecastApp/releases/download/stundenblick/StundenBlick.apk)), and
+and notifications ([download APK](https://github.com/auftrag2020/WeatherForecastApp/releases/download/stundenblick/StundenBlick.apk)),
 [OrbRec](orbrec/), a screen recorder with a floating ball
-([download APK](https://github.com/auftrag2020/WeatherForecastApp/releases/download/orbrec/OrbRec.apk)).
+([download APK](https://github.com/auftrag2020/WeatherForecastApp/releases/download/orbrec/OrbRec.apk)), and
+[TrueCut](truecut/), a video editor that keeps the original quality
+([download APK](https://github.com/auftrag2020/WeatherForecastApp/releases/download/truecut/TrueCut.apk)).
 
 A small Android app that shows today's weather and the next four days for where you are.
 

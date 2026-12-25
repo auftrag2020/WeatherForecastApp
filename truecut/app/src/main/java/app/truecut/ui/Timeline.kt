@@ -1,0 +1,299 @@
+package app.truecut.ui
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.rememberScrollableState
+import androidx.compose.foundation.gestures.scrollable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import app.truecut.Edge
+import app.truecut.EditorModel
+import app.truecut.Thumbs
+import app.truecut.clock
+import app.truecut.edit.Caption
+import app.truecut.edit.Clip
+import app.truecut.edit.Project
+import app.truecut.edit.SHORTEST
+import app.truecut.edit.VideoFacts
+import kotlin.math.ceil
+import kotlin.math.log2
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
+
+interface TimelineActions {
+    fun scrub(time: Long)
+    fun scrubbing(on: Boolean)
+    fun select(id: Long?)
+    /** While an edge is dragged: shows the picture there. */
+    fun peek(id: Long, sourceTime: Long)
+    fun trim(id: Long, edge: Edge, to: Long)
+    fun captionTimes(id: Long, start: Long, end: Long)
+}
+
+private val HANDLE = 22.dp
+
+/** The playhead stays in the middle and the clips move under it. */
+@Composable
+fun Timeline(p: Project, time: Long, selected: Long?, facts: (String) -> VideoFacts?, length: (String) -> Long, showCopyPoints: Boolean, act: TimelineActions, modifier: Modifier = Modifier) {
+    val density = LocalDensity.current
+    var dpPerSecond by remember(p.id) { mutableFloatStateOf(0f) }
+    BoxWithConstraints(modifier.fillMaxWidth().clipToBounds()) {
+        val width = constraints.maxWidth
+        // At first the whole project fits next to the playhead, within reason.
+        if (dpPerSecond == 0f) dpPerSecond = (maxWidth.value * .45f / max(.1f, p.length / 1e6f)).coerceIn(4f, 80f)
+        val px = with(density) { dpPerSecond.dp.toPx() } / 1e6f
+        val now by rememberUpdatedState(time)
+        val total by rememberUpdatedState(p.length)
+        val scale by rememberUpdatedState(px)
+        val scroll = rememberScrollableState { by ->
+            val to = (now - by / scale).roundToLong().coerceIn(0, total)
+            val used = (now - to) * scale
+            if (to != now) act.scrub(to)
+            used
+        }
+        LaunchedEffect(scroll.isScrollInProgress) { act.scrubbing(scroll.isScrollInProgress) }
+        fun x(t: Long) = (width / 2f + (t - now) * px).roundToInt()
+
+        Box(
+            Modifier.fillMaxSize()
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        do {
+                            val e = awaitPointerEvent(PointerEventPass.Initial)
+                            if (e.changes.count { it.pressed } > 1) {
+                                dpPerSecond = (dpPerSecond * e.calculateZoom()).coerceIn(1f, 600f)
+                                e.changes.forEach { it.consume() }
+                            }
+                        } while (e.changes.any { it.pressed })
+                    }
+                }
+                .scrollable(scroll, Orientation.Horizontal)
+                .clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) { act.select(null) }
+                .semantics { contentDescription = "Timeline" },
+        ) {
+            Ruler(time, p.length, px, dpPerSecond)
+            p.clips.forEachIndexed { i, c ->
+                val from = x(p.startOf(i))
+                val wide = (c.length * px).roundToInt()
+                if (from < width && from + wide > 0) ClipBlock(c, i + 1, from, wide, width, px, selected == c.id, facts(c.uri), length(c.uri), showCopyPoints, act)
+            }
+            p.captions.forEach { c ->
+                val lane = 92.dp
+                Bar(x(c.start), ((c.end - c.start) * px).roundToInt(), lane, CaptionColor, c.text.replace('\n', ' '), selected == c.id, { act.select(c.id) }, px, c, p.length, act)
+            }
+            p.music?.let { m ->
+                val end = if (m.loop) p.length else min(p.length, m.length - m.from)
+                Bar(x(0), (end * px).roundToInt(), 120.dp, MusicColor, m.name, selected == EditorModel.MUSIC, { act.select(EditorModel.MUSIC) })
+            }
+        }
+        Box(Modifier.align(Alignment.TopCenter).fillMaxHeight().width(2.dp).background(Color.White))
+    }
+}
+
+@Composable
+private fun Ruler(time: Long, length: Long, px: Float, dpPerSecond: Float) {
+    val step = listOf(.5f, 1f, 2f, 5f, 10f, 30f, 60f, 300f, 600f, 1800f).first { it * dpPerSecond > 56 || it == 1800f }
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
+    val stepUs = (step * 1e6f).toLong()
+    val density = LocalDensity.current
+    BoxWithConstraints(Modifier.fillMaxWidth().height(18.dp)) {
+        val half = constraints.maxWidth / 2f
+        val first = max(0, ((time - half / px) / stepUs).toLong())
+        var t = first * stepUs
+        while (t <= length && half + (t - time) * px < constraints.maxWidth) {
+            val at = t
+            Text(
+                if (step < 1) clock(at) else clock(at).substringBefore('.'),
+                Modifier.offset { IntOffset((half + (at - time) * px + with(density) { 4.dp.toPx() }).roundToInt(), 0) }, color, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false,
+            )
+            t += stepUs
+        }
+    }
+}
+
+@Composable
+private fun ClipBlock(
+    c: Clip, number: Int, from: Int, wide: Int, screen: Int, px: Float, selected: Boolean, video: VideoFacts?, fileLength: Long, showCopyPoints: Boolean, act: TimelineActions,
+) {
+    val density = LocalDensity.current
+    fun dp(p: Int): Dp = with(density) { p.toDp() }
+    // How far the edges have been dragged, in pixels.
+    var left by remember(c) { mutableFloatStateOf(0f) }
+    var right by remember(c) { mutableFloatStateOf(0f) }
+    val perPixel = c.speed / px
+    val start = (c.start + left * perPixel).roundToLong()
+    val end = (c.end + right * perPixel).roundToLong()
+    val x = from + left.roundToInt()
+    val w = max(2, wide - left.roundToInt() + right.roundToInt())
+    Box(Modifier.offset { IntOffset(x, with(density) { 22.dp.roundToPx() }) }.width(dp(w)).height(64.dp).padding(horizontal = .5.dp)) {
+        Box(
+            Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                .clickable { act.select(c.id) }.semantics { contentDescription = "Clip $number" },
+        ) {
+            Strip(c.copy(start = start, end = max(start + 1, end)), x, w, screen, px, video)
+            if (showCopyPoints && video != null) CopyPoints(video.keyframes, start, end, x, w, screen, px / c.speed)
+            if (w > 160) Text(
+                listOfNotNull(clock(c.toTimeline(end - start)), if (c.speed != 1f) "${speedLabel(c.speed)}" else null, if (c.volume == 0f) "muted" else null).joinToString("  "),
+                Modifier.align(Alignment.BottomStart).padding(start = if (selected) HANDLE + 4.dp else 4.dp, bottom = 3.dp).background(Color(0xa6000000), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp),
+                Color.White, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false,
+            )
+        }
+        if (selected) {
+            Box(Modifier.fillMaxSize().border(2.dp, Exact, RoundedCornerShape(8.dp)))
+            val lowest = -c.start / perPixel
+            val shortest = SHORTEST / perPixel
+            Handle("Start of clip $number", Modifier.align(Alignment.CenterStart), { left = (left + it).coerceIn(lowest, max(lowest, wide - shortest)); act.peek(c.id, (c.start + left * perPixel).toLong()) }) {
+                if (left != 0f) act.trim(c.id, Edge.START, (c.start + left * perPixel).roundToLong())
+            }
+            Handle("End of clip $number", Modifier.align(Alignment.CenterEnd), { right = (right + it).coerceIn(min(0f, shortest - wide), max(0f, (fileLength - c.end) / perPixel)); act.peek(c.id, (c.end + right * perPixel).toLong()) }) {
+                if (right != 0f) act.trim(c.id, Edge.END, (c.end + right * perPixel).roundToLong())
+            }
+        }
+    }
+}
+
+@Composable
+private fun Handle(name: String, modifier: Modifier, drag: (Float) -> Unit, done: () -> Unit) {
+    val onDrag by rememberUpdatedState(drag)
+    val onDone by rememberUpdatedState(done)
+    Box(
+        modifier.width(HANDLE).fillMaxHeight().background(Exact, RoundedCornerShape(8.dp)).semantics(mergeDescendants = true) { contentDescription = name }
+            // The handle moves along with the finger, which this kind of dragging takes into account.
+            .draggable(rememberDraggableState { onDrag(it) }, Orientation.Horizontal, onDragStopped = { onDone() }),
+        contentAlignment = Alignment.Center,
+    ) { Box(Modifier.width(3.dp).height(24.dp).background(Color(0xff00281f), RoundedCornerShape(2.dp))) }
+}
+
+/** Still pictures along the clip. Their times are multiples of a power of two, so that zooming and trimming can reuse them. */
+@Composable
+private fun Strip(c: Clip, x: Int, w: Int, screen: Int, px: Float, video: VideoFacts?) {
+    if (video == null) return
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val high = with(density) { 64.dp.toPx() }
+    val tile = (high * video.shownWidth / video.shownHeight).coerceIn(high * .45f, high * 1.8f)
+    val step = (1e6 * 2.0.pow(ceil(log2((tile / px * c.speed / 1e6f).toDouble())))).toLong().coerceAtLeast(15_625)
+    val perPixel = c.speed / px
+    val firstSeen = c.start + (max(0, -x) * perPixel).toLong()
+    val lastSeen = c.start + ((min(w, screen - x)) * perPixel).toLong()
+    val times = (firstSeen / step..lastSeen / step).map { it * step }.take(80)
+    val pictures by produceState(times.associateWith { Thumbs.cached(c.uri, it) }, c.uri, times) {
+        value = times.associateWith { Thumbs.cached(c.uri, it) }
+        times.forEach { t -> if (value[t] == null) Thumbs.load(context, c.uri, t)?.let { b -> value = value + (t to b) } }
+    }
+    Canvas(Modifier.fillMaxSize()) {
+        times.forEach { t ->
+            val b = pictures[t] ?: return@forEach
+            val left = (t - c.start) / perPixel
+            picture(b, left, step / perPixel, high)
+        }
+    }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.picture(b: Bitmap, left: Float, width: Float, height: Float) {
+    // Fills the tile and cuts off what sticks out.
+    val scale = max(width / b.width, height / b.height)
+    val w = min(b.width, (width / scale).roundToInt()).coerceAtLeast(1)
+    val h = min(b.height, (height / scale).roundToInt()).coerceAtLeast(1)
+    drawImage(
+        b.asImageBitmap(), IntOffset((b.width - w) / 2, (b.height - h) / 2), IntSize(w, h), IntOffset(left.roundToInt(), 0),
+        IntSize(ceil(width).toInt(), height.roundToInt()), filterQuality = FilterQuality.Low,
+    )
+}
+
+/** Small marks where a cut keeps the original data. */
+@Composable
+private fun CopyPoints(keyframes: LongArray, start: Long, end: Long, x: Int, w: Int, screen: Int, px: Float) {
+    Canvas(Modifier.fillMaxSize()) {
+        val from = start + (max(0, -x) / px).toLong()
+        val to = min(end, start + (min(w, screen - x) / px).toLong())
+        var i = keyframes.binarySearch(from).let { if (it < 0) -it - 1 else it }
+        val gap = 5.dp.toPx()
+        var last = -gap
+        while (i < keyframes.size && keyframes[i] <= to) {
+            val at = (keyframes[i] - start) * px
+            if (at - last >= gap) { drawRoundRect(Exact, Offset(at - 1.dp.toPx(), 0f), Size(2.dp.toPx(), 7.dp.toPx()), CornerRadius(2f)); last = at }
+            i++
+        }
+    }
+}
+
+@Composable
+private fun Bar(
+    x: Int, wide: Int, top: Dp, color: Color, text: String, selected: Boolean, select: () -> Unit, px: Float = 0f, caption: Caption? = null, length: Long = 0, act: TimelineActions? = null,
+) {
+    val density = LocalDensity.current
+    var left by remember(caption) { mutableFloatStateOf(0f) }
+    var right by remember(caption) { mutableFloatStateOf(0f) }
+    val shift = left.roundToInt()
+    val w = max(8, wide - shift + right.roundToInt())
+    Box(Modifier.offset { IntOffset(x + shift, with(density) { top.roundToPx() }) }.width(with(density) { w.toDp() }).height(24.dp).padding(horizontal = .5.dp)) {
+        Box(
+            Modifier.fillMaxSize().background(color.copy(alpha = if (selected) .85f else .45f), RoundedCornerShape(6.dp)).clip(RoundedCornerShape(6.dp)).clickable(onClick = select),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Text(text, Modifier.padding(horizontal = if (selected && caption != null) HANDLE + 4.dp else 6.dp), Color.White, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (selected && caption != null && act != null) {
+            val shortest = SHORTEST * px
+            fun save() { if (left != 0f || right != 0f) act.captionTimes(caption.id, (caption.start + left / px).roundToLong(), (caption.end + right / px).roundToLong()) }
+            Handle("Start of text", Modifier.align(Alignment.CenterStart), { left = (left + it).coerceIn(-caption.start * px, max(-caption.start * px, wide - shortest)) }, ::save)
+            Handle("End of text", Modifier.align(Alignment.CenterEnd), { right = (right + it).coerceIn(min(0f, shortest - wide), max(0f, (length - caption.end) * px)) }, ::save)
+        }
+    }
+}
+
+fun speedLabel(s: Float) = String.format(java.util.Locale.ROOT, "%.2f", s).trimEnd('0').trimEnd('.') + "×"
