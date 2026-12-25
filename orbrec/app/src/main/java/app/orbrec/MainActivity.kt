@@ -22,6 +22,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.orbrec.rec.Encoders
 import app.orbrec.rec.VideoSpec
 import app.orbrec.rec.videoSpecs
+import app.orbrec.rec.resolved
 import app.orbrec.ui.Actions
 import app.orbrec.ui.AppTheme
 import app.orbrec.ui.MainScreen
@@ -47,7 +48,7 @@ class MainActivity : ComponentActivity(), Actions {
             val recorder by Status.state.collectAsStateWithLifecycle()
             val saved by Status.saved.collectAsStateWithLifecycle()
             val recordings by produceState(emptyList<Recording>(), saved, visits) { value = withContext(Dispatchers.IO) { Library.list(this@MainActivity) } }
-            val effective by produceState("", s.resolution, s.fps, s.codec, s.quality, s.bitrate, s.direction, visits) { value = withContext(Dispatchers.Default) { describe(s) } }
+            val effective by produceState("", s.resolution, s.fps, s.codec, s.quality, s.bitrate, s.direction, s.max, visits) { value = withContext(Dispatchers.Default) { describe(s) } }
             LaunchedEffect(s.ballColor, s.ballSize, s.ballOpacity) { if (s.ball) RecorderService.send(this@MainActivity, RecorderService.REFRESH) }
             AppTheme(s) { MainScreen(s, recorder, recordings, effective, notificationsOff, this) }
         }
@@ -70,11 +71,13 @@ class MainActivity : ComponentActivity(), Actions {
     }
 
     /** Says what the phone will really record, which can be less than what was picked. */
-    private fun describe(s: Settings): String {
+    private fun describe(picked: Settings): String {
         val screen = screenSize()
+        val rate = screenRate()
+        val s = picked.resolved(rate)
         val spec = Encoders.best(s, screen.x, screen.y)
             ?: return "Your phone does not promise to manage this. Try a lower resolution."
-        return describe(s, spec, videoSpecs(s, screen.x, screen.y).first(), min(screen.x, screen.y))
+        return describe(s, spec, videoSpecs(s, screen.x, screen.y).first(), min(screen.x, screen.y), rate)
     }
 
     override fun start() = startActivity(StartActivity.intent(this))
@@ -116,11 +119,12 @@ class MainActivity : ComponentActivity(), Actions {
     }
 }
 
-fun describe(s: Settings, spec: VideoSpec, wanted: VideoSpec, screenShortSide: Int): String {
+fun describe(s: Settings, spec: VideoSpec, wanted: VideoSpec, screenShortSide: Int, screenRate: Int): String {
     val lower = spec.shortSide < wanted.shortSide || spec.fps < s.fps
     return buildString {
         append("${spec.width} × ${spec.height}, ${spec.fps} fps, ${spec.codec.label}, about ${(spec.bitrate + 500_000) / 1_000_000} Mbit/s")
-        if (lower) append(". This is the most your phone's video encoder promises to manage.")
+        if (lower) append(". Your phone doesn't promise to manage the resolution and frame rate you picked, so it uses this.")
         else if (s.resolution > screenShortSide) append(". Your screen only shows ${screenShortSide}p, so this gives a larger file but no extra detail.")
+        else if (spec.fps > screenRate) append(". Your screen only shows $screenRate fps, so the video can't get smoother than that.")
     }
 }

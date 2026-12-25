@@ -69,6 +69,10 @@ fun Toggle(title: String, on: Boolean, hint: String? = null, change: (Boolean) -
 }
 
 @Composable
+fun MaxToggle(on: Boolean, change: (Boolean) -> Unit) =
+    Toggle("Max for this phone", on, "Full screen resolution, the screen's top frame rate, best picture and sound. Makes large files.", change)
+
+@Composable
 fun Tap(title: String, hint: String? = null, action: () -> Unit) {
     Row(Modifier.clickable(onClick = action).row(), verticalAlignment = Alignment.CenterVertically) { Labels(title, hint) }
 }

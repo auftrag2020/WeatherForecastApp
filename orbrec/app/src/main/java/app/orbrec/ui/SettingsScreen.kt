@@ -64,10 +64,13 @@ fun Orb(color: Int, size: Dp, opacity: Int = 100, face: BallFace = BallFace.READ
 fun SettingsScreen(s: Settings, effective: String, setBall: (Boolean) -> Unit, change: ((Settings) -> Settings) -> Unit) {
     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
         Section("Video") {
-            Choice("Resolution", s.resolution, resolutions, ::resolutionName) { v -> change { it.copy(resolution = v) } }
-            Choice("Frames per second", s.fps, listOf(60, 30, 24, 15), { "$it fps" }) { v -> change { it.copy(fps = v) } }
-            Choice("Quality", s.quality, Quality.entries, { it.label }) { v -> change { it.copy(quality = v, bitrate = 0) } }
-            Choice("Bitrate", s.bitrate, listOf(0, 4, 8, 12, 16, 24, 32, 50, 80), { if (it == 0) "Automatic, from the quality" else "$it Mbit/s" }) { v -> change { it.copy(bitrate = v) } }
+            MaxToggle(s.max) { v -> change { it.copy(max = v) } }
+            if (!s.max) {
+                Choice("Resolution", s.resolution, resolutions, ::resolutionName) { v -> change { it.copy(resolution = v) } }
+                Choice("Frames per second", s.fps, listOf(0, 120, 90, 60, 30, 24, 15), { if (it == 0) "Like the screen" else "$it fps" }, { if (it > 60) "Needs a screen and an encoder this fast" else null }) { v -> change { it.copy(fps = v) } }
+                Choice("Quality", s.quality, Quality.entries, { it.label }) { v -> change { it.copy(quality = v, bitrate = 0) } }
+                Choice("Bitrate", s.bitrate, listOf(0, 4, 8, 12, 16, 24, 32, 50, 80), { if (it == 0) "Automatic, from the quality" else "$it Mbit/s" }) { v -> change { it.copy(bitrate = v) } }
+            }
             Choice("Format", s.codec, Codec.entries, { it.label }, { if (it == Codec.H264) "Plays everywhere" else "Smaller files, but some older devices can't play it" }) { v -> change { it.copy(codec = v) } }
             Choice("Direction", s.direction, Direction.entries, { it.label }, { if (it == Direction.AUTO) "The way you hold the phone when the recording starts" else null }) { v -> change { it.copy(direction = v) } }
             Text(effective, Modifier.padding(horizontal = 16.dp, vertical = 10.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
@@ -76,8 +79,10 @@ fun SettingsScreen(s: Settings, effective: String, setBall: (Boolean) -> Unit, c
             Toggle("Record phone sound", s.sound, "What games, videos and music play. The microphone is never used. Apps can block this, and calls are not recorded.") { v -> change { it.copy(sound = v) } }
             if (s.sound) {
                 Slide("Volume in the video", s.volume, 20..200, 10, { "$it %" }) { v -> change { it.copy(volume = v) } }
-                Toggle("Stereo", s.stereo) { v -> change { it.copy(stereo = v) } }
-                Choice("Sound quality", s.soundBitrate, listOf(96, 128, 192, 256, 320), { "$it kbit/s" }) { v -> change { it.copy(soundBitrate = v) } }
+                if (!s.max) {
+                    Toggle("Stereo", s.stereo) { v -> change { it.copy(stereo = v) } }
+                    Choice("Sound quality", s.soundBitrate, listOf(96, 128, 192, 256, 320), { "$it kbit/s" }) { v -> change { it.copy(soundBitrate = v) } }
+                }
             }
         }
         Section("Floating ball") {

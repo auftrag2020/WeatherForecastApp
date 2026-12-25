@@ -12,8 +12,8 @@ android {
         applicationId = "app.orbrec"
         minSdk = 29 // Android 10 is the first version that lets apps record the phone's own sound
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
     }
     // The key is not part of this public repository. It is the same key as StundenBlick, so one pair of repository secrets covers both apps.
     // Without it the app is signed with the debug key of the computer that builds it.

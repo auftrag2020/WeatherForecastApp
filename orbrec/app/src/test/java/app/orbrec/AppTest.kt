@@ -82,9 +82,14 @@ class AppTest {
         val fake = screen()
         shot("record-light")
         compose.onNodeWithText("2K").performClick()
-        compose.onNodeWithText("30").performClick()
+        compose.onNodeWithText("120").performClick()
         assertEquals(1440, store.value.resolution)
-        assertEquals(30, store.value.fps)
+        assertEquals(120, store.value.fps)
+        shot("record-120")
+        compose.onNodeWithText("Max for this phone").performClick()
+        assertTrue(store.value.max)
+        compose.onNodeWithText("Resolution").assertDoesNotExist()
+        shot("record-max")
         compose.onNodeWithContentDescription("Start recording").performClick()
         assertEquals(listOf("start"), fake.calls)
     }
@@ -122,7 +127,7 @@ class AppTest {
         val prefs = app.getSharedPreferences("other", Context.MODE_PRIVATE)
         val s = Settings(
             1440, 30, Codec.H265, Quality.MAX, 24, Direction.LANDSCAPE, false, false, 320, 150, true, BallWhileRecording.FAINT, 80, 40, 1, false,
-            BallAction.OPEN, BallAction.NOTHING, true, 10, false, false, true, 3, false, 30, 500, "x", true, Look.DARK,
+            BallAction.OPEN, BallAction.NOTHING, true, 10, false, false, true, 3, false, 30, 500, "x", true, Look.DARK, true,
         )
         SettingsStore(prefs).update { s }
         assertEquals(s, SettingsStore(prefs).value)
