@@ -1,0 +1,101 @@
+package app.orbrec
+
+import app.orbrec.rec.RecordingClock
+import app.orbrec.rec.ShakeDetector
+import app.orbrec.rec.SoundPacer
+import app.orbrec.rec.VideoSpec
+import app.orbrec.rec.amplify
+import app.orbrec.rec.videoSize
+import app.orbrec.rec.videoSpecs
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDateTime
+
+class PlanTest {
+    @Test fun sizesKeepTheShapeOfTheScreen() {
+        assertEquals(1440 to 3200, videoSize(1080, 2400, 1440, Direction.AUTO))
+        assertEquals(3200 to 1440, videoSize(2400, 1080, 1440, Direction.AUTO))
+        assertEquals(1440 to 2560, videoSize(1080, 1920, 1440, Direction.PORTRAIT))
+        assertEquals(2560 to 1440, videoSize(1080, 1920, 1440, Direction.LANDSCAPE))
+        assertEquals(1080 to 2400, videoSize(1080, 2400, 0, Direction.AUTO))
+        assertEquals("never more than 2K", 1440 to 2560, videoSize(2160, 3840, 0, Direction.AUTO))
+        val (w, h) = videoSize(1080, 2340, 720, Direction.AUTO)
+        assertTrue(w % 8 == 0 && h % 8 == 0)
+    }
+
+    @Test fun triesTheWishFirstAndFramesLast() {
+        val specs = videoSpecs(Settings(resolution = 1440, fps = 60), 1440, 3200)
+        assertEquals(VideoSpec(Codec.H264, 1440, 3200, 60, 30_412_800), specs[0])
+        assertEquals(Codec.H265, specs[1].codec)
+        assertEquals(listOf(1440, 1440, 1080, 1080, 720, 720, 480, 480), specs.filter { it.fps == 60 }.map { it.shortSide })
+        assertEquals(30, specs.last().fps)
+        assertEquals("never larger than asked", 480, videoSpecs(Settings(resolution = 480), 1080, 2400).maxOf { it.shortSide })
+        assertEquals("a small screen is not enlarged", 720, videoSpecs(Settings(resolution = 0), 720, 1600).maxOf { it.shortSide })
+        assertEquals(8_000_000, videoSpecs(Settings(bitrate = 8), 1080, 2400)[0].bitrate)
+    }
+
+    @Test fun clockLeavesOutPauses() {
+        val c = RecordingClock(1000)
+        assertNull(c.map(999))
+        assertEquals(0L, c.map(1000))
+        c.pause(2000); c.pause(2100)
+        assertEquals(999L, c.map(1999))
+        assertNull(c.map(2500))
+        assertEquals(999L, c.length(2500))
+        c.resume(3000); c.resume(3500)
+        assertNull(c.map(2999))
+        assertEquals(1000L, c.map(3000))
+        assertEquals("late pictures from before the pause", 500L, c.map(1500))
+        c.pause(4000); c.resume(5000)
+        assertEquals(2000L, c.map(5000))
+    }
+
+    @Test fun onlyAnotherClockIsCorrected() {
+        val c = RecordingClock(100_000_000)
+        assertEquals(0L, c.shiftFor(99_990_000, 100_050_000))
+        assertEquals("a slow encoder is not another clock", 0L, c.shiftFor(100_010_000, 119_000_000))
+        assertEquals(95_000_000L, c.shiftFor(5_000_000, 100_000_000))
+        assertEquals(-800_000_000L, c.shiftFor(900_000_000, 100_000_000))
+    }
+
+    @Test fun soundStaysInStep() {
+        val p = SoundPacer(48_000)
+        assertEquals(0, p.missing(100_000, 0))
+        assertEquals("a gap of half a second", 24_000 - 1000, p.missing(500_000, 1000))
+        p.wrote(48_000)
+        assertEquals(1_000_000L, p.timeOfNext())
+        assertFalse(p.tooFar(900_000))
+        assertTrue(p.tooFar(700_000))
+    }
+
+    @Test fun louderDoesNotWrapAround() {
+        val s = shortArrayOf(100, 30_000, -30_000, 7)
+        amplify(s, 3, 200)
+        assertArrayEquals(shortArrayOf(200, 32_767, -32_768, 7), s)
+    }
+
+    @Test fun shakingNeedsThreeJolts() {
+        val d = ShakeDetector(2)
+        assertFalse(d.add(3f, 0)); assertFalse(d.add(3f, 50)); assertFalse(d.add(3f, 200)); assertFalse(d.add(1f, 300))
+        assertTrue(d.add(3f, 400))
+        assertFalse(d.add(3f, 1000)); assertFalse(d.add(3f, 3000)); assertFalse(d.add(3f, 5000))
+    }
+
+    @Test fun fileNames() {
+        val t = LocalDateTime.of(2026, 12, 24, 9, 5, 7)
+        assertEquals("OrbRec_2026-12-24_09-05-07.mp4", Library.fileName("OrbRec", t))
+        assertEquals("ab_2026-12-24_09-05-07.mp4", Library.fileName("../a/b", t))
+        assertEquals("2026-12-24_09-05-07.mp4", Library.fileName(" ", t))
+    }
+
+    @Test fun saysWhenThePhoneManagesLess() {
+        val wish = videoSpecs(Settings(resolution = 1440), 1080, 2400)
+        assertTrue("no extra detail" in describe(Settings(resolution = 1440), wish[0], wish[0], 1080))
+        assertTrue("the most" in describe(Settings(resolution = 1440), wish[2], wish[0], 1080))
+        assertFalse(". " in describe(Settings(), wish[2], wish[2], 1080))
+    }
+}
