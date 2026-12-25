@@ -38,6 +38,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.IntentCompat
 import app.orbrec.rec.Engine
 import app.orbrec.rec.ShakeDetector
+import app.orbrec.rec.resolved
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.concurrent.thread
@@ -161,7 +162,7 @@ class RecorderService : Service() {
 
     private fun begin(intent: Intent) {
         if (state != State.Idle) return
-        used = store.value
+        used = store.value.resolved(screenRate())
         // Android only hands over the screen to a service that has announced it.
         if (!foreground(ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)) return fail(null)
         try {
@@ -221,8 +222,12 @@ class RecorderService : Service() {
         val info = "${spec.width} × ${spec.height}, ${spec.fps} fps"
         Status.flow.value = State.Recording(0, 0, false, info)
         foreground(ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
-        if (used.keepScreenOn && android.provider.Settings.canDrawOverlays(this)) {
-            awake = View(this).also { windows.addView(it, overlayParams(1, 1, WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)) }
+        if ((used.keepScreenOn || spec.fps > 60) && android.provider.Settings.canDrawOverlays(this)) {
+            val keepOn = if (used.keepScreenOn) WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON else 0
+            val params = overlayParams(1, 1, keepOn or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
+            // Phones slow the screen down to save power, and the video can't have more frames than the screen.
+            if (spec.fps > 60) params.preferredRefreshRate = spec.fps.toFloat()
+            awake = View(this).also { windows.addView(it, params) }
         }
         if (used.shakeToStop) {
             val sensors = getSystemService(SensorManager::class.java)

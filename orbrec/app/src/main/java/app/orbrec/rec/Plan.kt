@@ -2,12 +2,11 @@ package app.orbrec.rec
 
 import app.orbrec.Codec
 import app.orbrec.Direction
+import app.orbrec.Quality
 import app.orbrec.Settings
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-
-const val SHORT_SIDE_2K = 1440
 
 data class VideoSpec(val codec: Codec, val width: Int, val height: Int, val fps: Int, val bitrate: Int) {
     val shortSide get() = min(width, height)
@@ -17,7 +16,7 @@ data class VideoSpec(val codec: Codec, val width: Int, val height: Int, val fps:
 fun videoSize(screenWidth: Int, screenHeight: Int, resolution: Int, direction: Direction): Pair<Int, Int> {
     val short = min(screenWidth, screenHeight)
     val long = max(screenWidth, screenHeight)
-    val targetShort = min(if (resolution == 0) short else resolution, SHORT_SIDE_2K)
+    val targetShort = if (resolution == 0) short else resolution
     fun even(v: Double) = (v / 8).roundToInt() * 8
     val a = even(targetShort.toDouble())
     val b = even(long.toDouble() * targetShort / short)
@@ -29,24 +28,33 @@ fun videoSize(screenWidth: Int, screenHeight: Int, resolution: Int, direction: D
     return if (portrait) a to b else b to a
 }
 
+/** The settings to record with: fills in what "max" and "like the screen" mean on this phone. */
+fun Settings.resolved(screenRate: Int): Settings {
+    val s = if (max) copy(resolution = 0, fps = 0, quality = Quality.MAX, bitrate = 0, stereo = true, soundBitrate = 320) else this
+    return if (s.fps == 0) s.copy(fps = screenRate) else s
+}
+
 fun bitrate(s: Settings, codec: Codec, width: Int, height: Int, fps: Int): Int {
     if (s.bitrate > 0) return s.bitrate * 1_000_000
     // H.265 needs roughly a third less for the same picture.
-    val bits = s.quality.bitsPerPixel * width * height * fps * (if (codec == Codec.H265) .65 else 1.0)
+    // Beyond 60 frames the pictures differ less from one to the next, so the extra ones need fewer bits.
+    val paidFrames = if (fps > 60) 60 + (fps - 60) / 2 else fps
+    val bits = s.quality.bitsPerPixel * width * height * paidFrames * (if (codec == Codec.H265) .65 else 1.0)
     return bits.toInt().coerceIn(1_000_000, 100_000_000)
 }
 
 /**
  * What to try, best first. Starts with exactly what was asked for, then the other codec,
- * then a smaller picture, and only then fewer frames.
+ * then a smaller picture, and only then fewer frames. Above 60 frames the picture never drops below 1080p,
+ * because 1080p at 60 looks better than 480p at 120.
  */
 fun videoSpecs(s: Settings, screenWidth: Int, screenHeight: Int): List<VideoSpec> {
-    val wanted = min(if (s.resolution == 0) min(screenWidth, screenHeight) else s.resolution, SHORT_SIDE_2K)
-    val sizes = listOf(s.resolution) + listOf(1080, 720, 480).filter { it < wanted }
-    val rates = listOf(s.fps) + listOf(30).filter { it < s.fps }
+    val wanted = if (s.resolution == 0) min(screenWidth, screenHeight) else s.resolution
+    val sizes = listOf(s.resolution) + listOf(1440, 1080, 720, 480).filter { it < wanted }
+    val rates = listOf(s.fps) + listOf(120, 90, 60, 30).filter { it < s.fps }
     val codecs = listOf(s.codec) + Codec.entries.filter { it != s.codec }
     return rates.flatMap { fps ->
-        sizes.flatMap { size ->
+        sizes.filter { fps <= 60 || it == s.resolution || it >= 1080 }.flatMap { size ->
             val (w, h) = videoSize(screenWidth, screenHeight, size, s.direction)
             codecs.map { VideoSpec(it, w, h, fps, bitrate(s, it, w, h, fps)) }
         }

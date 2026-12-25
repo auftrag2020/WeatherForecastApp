@@ -144,8 +144,11 @@ private fun RecordScreen(s: Settings, state: State, effective: String, notificat
         Spacer(Modifier.height(28.dp))
         if (state == State.Idle) {
             Group {
-                Segments("Resolution", s.resolution, listOf(720 to "720p", 1080 to "1080p", 1440 to "2K", 0 to "Screen")) { v -> actions.change { it.copy(resolution = v) } }
-                Segments("Frames per second", s.fps, listOf(30 to "30", 60 to "60")) { v -> actions.change { it.copy(fps = v) } }
+                MaxToggle(s.max) { v -> actions.change { it.copy(max = v) } }
+                if (!s.max) {
+                    Segments("Resolution", s.resolution, listOf(720 to "720p", 1080 to "1080p", 1440 to "2K", 0 to "Screen")) { v -> actions.change { it.copy(resolution = v) } }
+                    Segments("Frames per second", s.fps, listOf(30 to "30", 60 to "60", 120 to "120", 0 to "Screen")) { v -> actions.change { it.copy(fps = v) } }
+                }
                 Toggle("Phone sound", s.sound, "Without the microphone") { v -> actions.change { it.copy(sound = v) } }
                 Toggle("Floating ball", s.ball, "While recording: ${s.ballWhileRecording.label.lowercase()}", actions::setBall)
             }

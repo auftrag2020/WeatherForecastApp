@@ -2,7 +2,7 @@
 
 ## [Download the app (APK)](https://github.com/auftrag2020/WeatherForecastApp/releases/download/orbrec/OrbRec.apk)
 
-Records the screen of an Android phone (Android 10 or newer) in up to 2K (1440p) at 60 fps, with the sound
+Records the screen of an Android phone (Android 10 or newer) in up to 2K (1440p) and 120 fps, with the sound
 the phone plays. A floating ball starts the recording and is invisible while it runs.
 
 ## Good to know
@@ -12,8 +12,10 @@ the phone plays. A floating ball starts the recording and is invisible while it 
   and phone calls can't be recorded.
 - **Stopping while the ball is invisible:** notification, quick settings tile, shaking (off by default), or the app itself.
   The ball can also stay as an invisible spot that stops the recording when tapped twice, or stay faint or visible.
-- **2K at 60 fps** needs a video encoder that manages it. If the phone's encoder doesn't, OrbRec tries H.265,
-  then a smaller picture, then 30 fps, and shows under the record button what it will use.
+- **2K and 90 or 120 fps** need a video encoder that manages them, and the video never has more frames than the
+  screen shows. If the phone's encoder can't do it, OrbRec tries H.265, then a smaller picture, then fewer frames, and shows under the record button what it will use.
+- **Max for this phone** records the full screen resolution at the top refresh rate of the screen, with the best picture
+  and sound quality.
 - Android asks for permission before every recording. No app can skip that.
 - Videos are saved in `Movies/OrbRec`.
 

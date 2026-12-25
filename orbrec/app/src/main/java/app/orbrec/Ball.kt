@@ -21,11 +21,20 @@ import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 /** Size of the whole screen as it is held now. */
 @Suppress("DEPRECATION") // The newer way needs a visible window, which a service doesn't have.
 fun Context.screenSize(): Point =
     Point().also { getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY).getRealSize(it) }
+
+/** The fastest refresh rate the screen has at its current size. */
+fun Context.screenRate(): Int {
+    val display = getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+    val now = display.mode
+    return display.supportedModes.filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }
+        .maxOfOrNull { it.refreshRate }?.roundToInt() ?: 60
+}
 
 fun overlayParams(width: Int, height: Int, flags: Int) = WindowManager.LayoutParams(
     width, height, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,

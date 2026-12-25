@@ -51,6 +51,8 @@ object Encoders {
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
             // Screens run at 90 or 120 Hz; this keeps the video at the chosen rate.
             setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, spec.fps.toFloat())
+            // Tells the encoder chip to run fast enough; many assume 30 or 60.
+            if (spec.fps > 60) setInteger(MediaFormat.KEY_OPERATING_RATE, spec.fps)
             // A still screen sends no pictures, so the last one is repeated.
             setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000)
             setInteger(MediaFormat.KEY_PRIORITY, 0)

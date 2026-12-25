@@ -23,6 +23,7 @@ enum class Look(val label: String) { SYSTEM("Like the phone"), LIGHT("Light"), D
 data class Settings(
     /** Pixels on the short side of the screen, 0 for the same as the screen. */
     val resolution: Int = 1080,
+    /** Frames per second, 0 for as many as the screen shows. */
     val fps: Int = 60,
     val codec: Codec = Codec.H264,
     val quality: Quality = Quality.HIGH,
@@ -59,6 +60,9 @@ data class Settings(
     val filePrefix: String = "OrbRec",
     val openAfter: Boolean = false,
     val look: Look = Look.SYSTEM,
+
+    /** Overrules resolution, frames, quality and sound quality with the most this phone can give. */
+    val max: Boolean = false,
 )
 
 class SettingsStore(private val prefs: SharedPreferences) {
@@ -79,7 +83,7 @@ class SettingsStore(private val prefs: SharedPreferences) {
             putInt("countdown", s.countdown); putBoolean("vibrate", s.vibrate); putBoolean("keepScreenOn", s.keepScreenOn)
             putBoolean("shakeToStop", s.shakeToStop); putInt("shakeForce", s.shakeForce); putBoolean("stopWithScreen", s.stopWithScreen)
             putInt("maxMinutes", s.maxMinutes); putInt("maxMegabytes", s.maxMegabytes)
-            putString("filePrefix", s.filePrefix); putBoolean("openAfter", s.openAfter); putString("look", s.look.name)
+            putString("filePrefix", s.filePrefix); putBoolean("openAfter", s.openAfter); putString("look", s.look.name); putBoolean("max", s.max)
         }.apply()
         flow.value = s
     }
@@ -99,7 +103,7 @@ class SettingsStore(private val prefs: SharedPreferences) {
             getInt("countdown", d.countdown), getBoolean("vibrate", d.vibrate), getBoolean("keepScreenOn", d.keepScreenOn),
             getBoolean("shakeToStop", d.shakeToStop), getInt("shakeForce", d.shakeForce), getBoolean("stopWithScreen", d.stopWithScreen),
             getInt("maxMinutes", d.maxMinutes), getInt("maxMegabytes", d.maxMegabytes),
-            getString("filePrefix", null) ?: d.filePrefix, getBoolean("openAfter", d.openAfter), enum("look", d.look),
+            getString("filePrefix", null) ?: d.filePrefix, getBoolean("openAfter", d.openAfter), enum("look", d.look), getBoolean("max", d.max),
         )
     }
 

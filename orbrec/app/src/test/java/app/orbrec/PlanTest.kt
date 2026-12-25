@@ -7,6 +7,7 @@ import app.orbrec.rec.VideoSpec
 import app.orbrec.rec.amplify
 import app.orbrec.rec.videoSize
 import app.orbrec.rec.videoSpecs
+import app.orbrec.rec.resolved
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -22,7 +23,7 @@ class PlanTest {
         assertEquals(1440 to 2560, videoSize(1080, 1920, 1440, Direction.PORTRAIT))
         assertEquals(2560 to 1440, videoSize(1080, 1920, 1440, Direction.LANDSCAPE))
         assertEquals(1080 to 2400, videoSize(1080, 2400, 0, Direction.AUTO))
-        assertEquals("never more than 2K", 1440 to 2560, videoSize(2160, 3840, 0, Direction.AUTO))
+        assertEquals("a sharper screen than 2K is kept", 2160 to 3840, videoSize(2160, 3840, 0, Direction.AUTO))
         val (w, h) = videoSize(1080, 2340, 720, Direction.AUTO)
         assertTrue(w % 8 == 0 && h % 8 == 0)
     }
@@ -36,6 +37,24 @@ class PlanTest {
         assertEquals("never larger than asked", 480, videoSpecs(Settings(resolution = 480), 1080, 2400).maxOf { it.shortSide })
         assertEquals("a small screen is not enlarged", 720, videoSpecs(Settings(resolution = 0), 720, 1600).maxOf { it.shortSide })
         assertEquals(8_000_000, videoSpecs(Settings(bitrate = 8), 1080, 2400)[0].bitrate)
+    }
+
+    @Test fun fastRecordings() {
+        assertEquals(144, Settings(fps = 0).resolved(144).fps)
+        assertEquals(60, Settings(fps = 60).resolved(120).fps)
+        val specs = videoSpecs(Settings(resolution = 1440, fps = 120), 1440, 3200)
+        assertEquals(listOf(120 to 1440, 120 to 1080, 90 to 1440, 90 to 1080, 60 to 1440), specs.map { it.fps to it.shortSide }.distinct().take(5))
+        assertEquals("a small picture that was asked for stays fast", 120, videoSpecs(Settings(resolution = 720, fps = 120), 1080, 2400)[0].fps)
+        assertEquals("half the price for the extra frames", 1.5, specs[0].bitrate / specs.first { it.fps == 60 }.bitrate.toDouble(), .01)
+    }
+
+    @Test fun maxOverrulesTheOtherChoices() {
+        val mine = Settings(resolution = 480, fps = 30, quality = Quality.LOW, bitrate = 4, stereo = false, soundBitrate = 96, sound = false, max = true)
+        val s = mine.resolved(120)
+        assertEquals(Settings(resolution = 0, fps = 120, quality = Quality.MAX, bitrate = 0, stereo = true, soundBitrate = 320, sound = false, max = true), s)
+        val best = videoSpecs(s, 1440, 3120)[0]
+        assertEquals(listOf(1440, 3120, 120), listOf(best.width, best.height, best.fps))
+        assertEquals("switching it off brings the old choices back", 480, mine.copy(max = false).resolved(120).resolution)
     }
 
     @Test fun clockLeavesOutPauses() {
@@ -94,8 +113,12 @@ class PlanTest {
 
     @Test fun saysWhenThePhoneManagesLess() {
         val wish = videoSpecs(Settings(resolution = 1440), 1080, 2400)
-        assertTrue("no extra detail" in describe(Settings(resolution = 1440), wish[0], wish[0], 1080))
-        assertTrue("the most" in describe(Settings(resolution = 1440), wish[2], wish[0], 1080))
-        assertFalse(". " in describe(Settings(), wish[2], wish[2], 1080))
+        assertTrue("no extra detail" in describe(Settings(resolution = 1440), wish[0], wish[0], 1080, 60))
+        assertTrue("doesn't promise" in describe(Settings(resolution = 1440), wish[2], wish[0], 1080, 60))
+        assertFalse(". " in describe(Settings(), wish[2], wish[2], 1080, 60))
+        val fast = Settings(fps = 120)
+        val spec = videoSpecs(fast, 1080, 2400)[0]
+        assertTrue("only shows 60 fps" in describe(fast, spec, spec, 1080, 60))
+        assertFalse(". " in describe(fast, spec, spec, 1080, 120))
     }
 }
