@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -46,6 +47,7 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -83,6 +85,19 @@ interface TimelineActions {
 }
 
 private val HANDLE = 22.dp
+
+/**
+ * Long videos are far wider than the screen, and Compose neither lays out boxes of any width nor lets them be wider than
+ * their parent on its own. So only the part of a box near the screen is laid out. Gives how much is left out on both sides.
+ */
+private fun hidden(x: Int, w: Int, screen: Int) = max(0, min(-x - screen, w - 1)) to max(0, min(x + w - 2 * screen, w - 1))
+
+/** A place in the timeline in pixels, which may stick out of the screen. */
+private fun Modifier.place(x: Int, w: Int, top: Dp, height: Dp) =
+    offset { IntOffset(x, top.roundToPx()) }.wrapContentWidth(Alignment.Start, unbounded = true).layout { m, c ->
+        val p = m.measure(c.copy(minWidth = w, maxWidth = w))
+        layout(p.width, p.height) { p.place(0, 0) }
+    }.height(height)
 
 /** The playhead stays in the middle and the clips move under it. */
 @Composable
@@ -136,11 +151,11 @@ fun Timeline(p: Project, time: Long, selected: Long?, facts: (String) -> VideoFa
             p.captions.forEach { c ->
                 val lane = 92.dp
                 // After the video was shortened a text can reach past its end. It keeps its times in case the video gets longer again.
-                if (c.start < p.length) Bar(x(c.start), ((min(c.end, p.length) - c.start) * px).roundToInt(), lane, CaptionColor, c.text.replace('\n', ' '), selected == c.id, { act.select(c.id) }, px, c, p.length, act)
+                if (c.start < p.length) Bar(x(c.start), ((min(c.end, p.length) - c.start) * px).roundToInt(), width, lane, CaptionColor, c.text.replace('\n', ' '), selected == c.id, { act.select(c.id) }, px, c, p.length, act)
             }
             p.music?.let { m ->
                 val end = if (m.loop) p.length else min(p.length, m.length - m.from)
-                Bar(x(0), (end * px).roundToInt(), 120.dp, MusicColor, m.name, selected == EditorModel.MUSIC, { act.select(EditorModel.MUSIC) })
+                Bar(x(0), (end * px).roundToInt(), width, 120.dp, MusicColor, m.name, selected == EditorModel.MUSIC, { act.select(EditorModel.MUSIC) })
             }
         }
         Box(Modifier.align(Alignment.TopCenter).fillMaxHeight().width(2.dp).background(Color.White))
@@ -172,23 +187,27 @@ private fun Ruler(time: Long, length: Long, px: Float, dpPerSecond: Float) {
 private fun ClipBlock(
     c: Clip, number: Int, from: Int, wide: Int, screen: Int, px: Float, selected: Boolean, video: VideoFacts?, fileLength: Long, showCopyPoints: Boolean, dragged: (Edge, Float) -> Unit, act: TimelineActions,
 ) {
-    val density = LocalDensity.current
-    fun dp(p: Int): Dp = with(density) { p.toDp() }
     // How far the edges have been dragged, in pixels.
     var left by remember(c) { mutableFloatStateOf(0f) }
     var right by remember(c) { mutableFloatStateOf(0f) }
     val perPixel = c.speed / px
     val start = (c.start + left * perPixel).roundToLong()
     val end = (c.end + right * perPixel).roundToLong()
-    val x = from + left.roundToInt()
-    val w = max(2, wide - left.roundToInt() + right.roundToInt())
-    Box(Modifier.offset { IntOffset(x, with(density) { 22.dp.roundToPx() }) }.width(dp(w)).height(64.dp).padding(horizontal = .5.dp)) {
+    val fullX = from + left.roundToInt()
+    val fullW = max(2, wide - left.roundToInt() + right.roundToInt())
+    val (before, after) = hidden(fullX, fullW, screen)
+    val x = fullX + before
+    val w = fullW - before - after
+    // The times at the edges of the part that is laid out.
+    val first = start + (before * perPixel).roundToLong()
+    val last = end - (after * perPixel).roundToLong()
+    Box(Modifier.place(x, w, 22.dp, 64.dp).padding(horizontal = .5.dp)) {
         Box(
             Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest)
                 .clickable { act.select(c.id) }.semantics { contentDescription = "Clip $number" },
         ) {
-            Strip(c.copy(start = start, end = max(start + 1, end)), x, w, screen, px, video)
-            if (showCopyPoints && video != null) CopyPoints(video.keyframes, start, end, x, w, screen, px / c.speed)
+            Strip(c.copy(start = first, end = max(first + 1, last)), x, w, screen, px, video)
+            if (showCopyPoints && video != null) CopyPoints(video.keyframes, first, last, x, w, screen, px / c.speed)
             if (w > 160) Text(
                 listOfNotNull(clock(c.toTimeline(end - start)), if (c.speed != 1f) "${speedLabel(c.speed)}" else null, if (c.volume == 0f) "muted" else null).joinToString("  "),
                 Modifier.align(Alignment.BottomStart).padding(start = if (selected) HANDLE + 4.dp else 4.dp, bottom = 3.dp).background(Color(0xa6000000), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp),
@@ -282,14 +301,14 @@ private fun CopyPoints(keyframes: LongArray, start: Long, end: Long, x: Int, w: 
 
 @Composable
 private fun Bar(
-    x: Int, wide: Int, top: Dp, color: Color, text: String, selected: Boolean, select: () -> Unit, px: Float = 0f, caption: Caption? = null, length: Long = 0, act: TimelineActions? = null,
+    x: Int, wide: Int, screen: Int, top: Dp, color: Color, text: String, selected: Boolean, select: () -> Unit, px: Float = 0f, caption: Caption? = null, length: Long = 0, act: TimelineActions? = null,
 ) {
-    val density = LocalDensity.current
     var left by remember(caption) { mutableFloatStateOf(0f) }
     var right by remember(caption) { mutableFloatStateOf(0f) }
     val shift = left.roundToInt()
     val w = max(8, wide - shift + right.roundToInt())
-    Box(Modifier.offset { IntOffset(x + shift, with(density) { top.roundToPx() }) }.width(with(density) { w.toDp() }).height(24.dp).padding(horizontal = .5.dp)) {
+    val (before, after) = hidden(x + shift, w, screen)
+    if (x + shift < screen && x + shift + w > 0) Box(Modifier.place(x + shift + before, w - before - after, top, 24.dp).padding(horizontal = .5.dp)) {
         Box(
             Modifier.fillMaxSize().background(color.copy(alpha = if (selected) .85f else .45f), RoundedCornerShape(6.dp)).clip(RoundedCornerShape(6.dp)).clickable(onClick = select),
             contentAlignment = Alignment.CenterStart,
