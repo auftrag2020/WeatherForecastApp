@@ -125,14 +125,18 @@ fun Timeline(p: Project, time: Long, selected: Long?, facts: (String) -> VideoFa
                 .semantics { contentDescription = "Timeline" },
         ) {
             Ruler(time, p.length, px, dpPerSecond)
+            // While an edge is dragged the clips on that side move along, so that they neither cover it nor leave a gap.
+            var dragged by remember(p) { mutableStateOf<Triple<Int, Edge, Float>?>(null) }
             p.clips.forEachIndexed { i, c ->
-                val from = x(p.startOf(i))
+                val moved = dragged?.takeIf { (at, edge) -> if (edge == Edge.START) i < at else i > at }?.third ?: 0f
+                val from = x(p.startOf(i)) + moved.roundToInt()
                 val wide = (c.length * px).roundToInt()
-                if (from < width && from + wide > 0) ClipBlock(c, i + 1, from, wide, width, px, selected == c.id, facts(c.uri), length(c.uri), showCopyPoints, act)
+                if (from < width && from + wide > 0) ClipBlock(c, i + 1, from, wide, width, px, selected == c.id, facts(c.uri), length(c.uri), showCopyPoints, { edge, by -> dragged = Triple(i, edge, by) }, act)
             }
             p.captions.forEach { c ->
                 val lane = 92.dp
-                Bar(x(c.start), ((c.end - c.start) * px).roundToInt(), lane, CaptionColor, c.text.replace('\n', ' '), selected == c.id, { act.select(c.id) }, px, c, p.length, act)
+                // After the video was shortened a text can reach past its end. It keeps its times in case the video gets longer again.
+                if (c.start < p.length) Bar(x(c.start), ((min(c.end, p.length) - c.start) * px).roundToInt(), lane, CaptionColor, c.text.replace('\n', ' '), selected == c.id, { act.select(c.id) }, px, c, p.length, act)
             }
             p.music?.let { m ->
                 val end = if (m.loop) p.length else min(p.length, m.length - m.from)
@@ -166,7 +170,7 @@ private fun Ruler(time: Long, length: Long, px: Float, dpPerSecond: Float) {
 
 @Composable
 private fun ClipBlock(
-    c: Clip, number: Int, from: Int, wide: Int, screen: Int, px: Float, selected: Boolean, video: VideoFacts?, fileLength: Long, showCopyPoints: Boolean, act: TimelineActions,
+    c: Clip, number: Int, from: Int, wide: Int, screen: Int, px: Float, selected: Boolean, video: VideoFacts?, fileLength: Long, showCopyPoints: Boolean, dragged: (Edge, Float) -> Unit, act: TimelineActions,
 ) {
     val density = LocalDensity.current
     fun dp(p: Int): Dp = with(density) { p.toDp() }
@@ -195,11 +199,16 @@ private fun ClipBlock(
             Box(Modifier.fillMaxSize().border(2.dp, Exact, RoundedCornerShape(8.dp)))
             val lowest = -c.start / perPixel
             val shortest = SHORTEST / perPixel
-            Handle("Start of clip $number", Modifier.align(Alignment.CenterStart), { left = (left + it).coerceIn(lowest, max(lowest, wide - shortest)); act.peek(c.id, (c.start + left * perPixel).toLong()) }) {
+            Handle("Start of clip $number", Modifier.align(Alignment.CenterStart), { left = (left + it).coerceIn(lowest, max(lowest, wide - shortest)); dragged(Edge.START, left); act.peek(c.id, (c.start + left * perPixel).toLong()) }) {
                 if (left != 0f) act.trim(c.id, Edge.START, (c.start + left * perPixel).roundToLong())
+                // The cut can end up where it was before. Then the edge has to go back there.
+                left = 0f
+                dragged(Edge.START, 0f)
             }
-            Handle("End of clip $number", Modifier.align(Alignment.CenterEnd), { right = (right + it).coerceIn(min(0f, shortest - wide), max(0f, (fileLength - c.end) / perPixel)); act.peek(c.id, (c.end + right * perPixel).toLong()) }) {
+            Handle("End of clip $number", Modifier.align(Alignment.CenterEnd), { right = (right + it).coerceIn(min(0f, shortest - wide), max(0f, (fileLength - c.end) / perPixel)); dragged(Edge.END, right); act.peek(c.id, (c.end + right * perPixel).toLong()) }) {
                 if (right != 0f) act.trim(c.id, Edge.END, (c.end + right * perPixel).roundToLong())
+                right = 0f
+                dragged(Edge.END, 0f)
             }
         }
     }
@@ -289,7 +298,11 @@ private fun Bar(
         }
         if (selected && caption != null && act != null) {
             val shortest = SHORTEST * px
-            fun save() { if (left != 0f || right != 0f) act.captionTimes(caption.id, (caption.start + left / px).roundToLong(), (caption.end + right / px).roundToLong()) }
+            fun save() {
+                if (left != 0f || right != 0f) act.captionTimes(caption.id, (caption.start + left / px).roundToLong(), (caption.end + right / px).roundToLong())
+                left = 0f
+                right = 0f
+            }
             Handle("Start of text", Modifier.align(Alignment.CenterStart), { left = (left + it).coerceIn(-caption.start * px, max(-caption.start * px, wide - shortest)) }, ::save)
             Handle("End of text", Modifier.align(Alignment.CenterEnd), { right = (right + it).coerceIn(min(0f, shortest - wide), max(0f, (length - caption.end) * px)) }, ::save)
         }

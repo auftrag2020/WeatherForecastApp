@@ -8,18 +8,23 @@ Edits videos on an Android phone (Android 10 or newer) without lowering their re
 
 - **Exact copy:** cutting, joining, reordering, turning by 90 degrees and slowing down don't touch the picture data. It is
   copied bit for bit into the new file, so nothing is lost. This works for clips that were recorded with the same settings.
-- **Re-encoding only when it can't be avoided:** text, colours, cropping, mirroring, faster speed, or joining clips of
-  different formats. Then the video keeps its resolution, frame rate, HDR and codec, and gets 1.5 times the original bitrate
+- **Re-encoding only when it can't be avoided:** text, colours, cropping, mirroring, faster speed, another
+  aspect ratio, or joining clips of different formats. Then the video keeps its resolution, frame rate, HDR and codec, and gets 1.5 times the original bitrate
   (adjustable). A badge in the editor always shows which of the two applies, and the export screen says why.
 - **Sound is decided separately:** music or a new volume only re-encode the sound, and the picture is still copied.
+- **Aspect ratio:** the clips can be shown whole, with black bars, or fill the new shape and lose their edges. Neither scales the
+  largest clip, except where bars around it would make a picture larger than phones can encode.
 - After each export the finished file is read again and compared with the original.
 
 ## Good to know
 
 - **Copy points:** compressed videos can only be cut without re-encoding where a complete picture is stored, usually about
-  once per second. The editor marks these points and moves cuts to them. "Cut exactly" cuts anywhere, but re-encodes.
+  once per second. The editor marks these points and moves a cut to them when one is
+  within 0.3 seconds. Otherwise it cuts exactly where you want, which re-encodes, and offers the closest copy point instead.
 - Videos with B-frames (rare for phone recordings) can lose the last two or three pictures of a clip in an exact copy.
 - If the phone's encoder can't manage the original size, the app tries the other codec before anything smaller, and says so.
+- HDR clips joined with normal ones become normal ones, because one video can't be both.
+- Files without an index (live recordings, streams) are first put into a proper MP4 inside the app, without encoding.
 - The app has no internet access. Original videos are never changed. Exports are saved in `Movies/TrueCut`.
 
 ## Build
@@ -33,4 +38,5 @@ Edits videos on an Android phone (Android 10 or newer) without lowering their re
 - `media/Probe.kt`: reads formats and copy points. `media/Copier.kt`: writes an MP4 from data that is already compressed.
 - `media/Renderer.kt`: encodes with [Media3 Transformer](https://developer.android.com/media/media3/transformer). `media/Exporter.kt` puts it all together.
 - `Player.kt`: preview. `ExportService.kt`: exports in the background. `EditorModel.kt`: the open project, undo and saving.
+- `assets/fonts/`: the fonts for texts, all under the SIL Open Font License, with their licences.
 - `ui/`: Jetpack Compose screens.

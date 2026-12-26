@@ -5,6 +5,7 @@ import app.truecut.edit.Caption
 import app.truecut.edit.Clip
 import app.truecut.edit.CodecChoice
 import app.truecut.edit.Fidelity
+import app.truecut.edit.Frame
 import app.truecut.edit.H264
 import app.truecut.edit.H265
 import app.truecut.edit.MediaFacts
@@ -99,6 +100,28 @@ class PlanTest {
     }
 
     @Test fun hdrIsNeverPutIntoH264() = assertEquals(listOf(H265), planOf(project(clip("hdr").copy(mirror = true)), CodecChoice.H264).mimes)
+
+    @Test fun mixedHdrBecomesNormalColours() {
+        val r = planOf(project(clip("hdr"), clip(id = 2)))
+        assertEquals(false to true, r.hdr to r.flatten)
+        assertEquals(true to false, planOf(project(clip("hdr"), clip("hdr", id = 2))).let { it.hdr to it.flatten })
+    }
+
+    @Test fun theFrameKeepsEveryPixelItCan() {
+        fun size(uri: String, f: Frame) = planOf(project(clip(uri)).copy(frame = f)).let { Triple(it.width, it.height, it.exact) }
+        // Bars go around the picture, filling cuts from it, and neither scales it.
+        assertEquals(Triple(1800, 3200, false), size("a", Frame(9, 16)))
+        assertEquals(Triple(1440, 2560, false), size("a", Frame(9, 16, true)))
+        // The camera already has this shape.
+        assertEquals(Triple(2160, 3840, true), size("cam", Frame(9, 16)))
+        // The clip that already fits decides, not the larger one that is cut.
+        val mixed = planOf(project(clip("cam").copy(turns = 1), clip(id = 2)).copy(frame = Frame(9, 20, true)))
+        assertEquals(1440 to 3200, mixed.width to mixed.height)
+        // The bars would need 6826 pixels, more than phones can encode.
+        val (w, h) = size("cam", Frame(16, 9))
+        assertTrue("$w $h", w <= 4096 && w * h <= 9_000_000)
+        assertEquals(16f / 9, w / h.toFloat(), .01f)
+    }
 
     @Test fun fasterClipsAreThinnedToTheOriginalRate() {
         assertEquals(120f, thinTo(clip().copy(speed = 2f), files["a"]!!.video!!, 120f))

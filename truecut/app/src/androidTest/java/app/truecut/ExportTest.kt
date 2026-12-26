@@ -1,12 +1,14 @@
 package app.truecut
 
 import android.net.Uri
+import androidx.media3.common.util.GlUtil
 import androidx.test.platform.app.InstrumentationRegistry
 import app.truecut.edit.Area
 import app.truecut.edit.Caption
 import app.truecut.edit.Clip
 import app.truecut.edit.CodecChoice
 import app.truecut.edit.Fidelity
+import app.truecut.edit.Frame
 import app.truecut.edit.MediaFacts
 import app.truecut.edit.Music
 import app.truecut.edit.Project
@@ -18,6 +20,7 @@ import app.truecut.media.Probe
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.File
 import java.io.FileOutputStream
@@ -73,6 +76,28 @@ class ExportTest {
     @Test fun differentClipsTogether() {
         val p = Project(5, "", clips = listOf(Clip(1, uri("camera.mp4"), 0, 1_000_000), Clip(2, uri("screen120.mp4"), 0, 1_000_000), Clip(3, uri("silent.mp4"), 0, 1_000_000)))
         export("mixed", p, Way.ENCODE, Way.ENCODE)
+    }
+
+    @Test fun hdrBeforeNormalColours() {
+        // Emulated phones can't do this.
+        assumeTrue(GlUtil.isYuvTargetExtensionSupported())
+        val clips = listOf("hdr.mp4", "camera.mp4").mapIndexed { i, f -> Clip(i + 1L, uri(f), 0, 1_000_000) }
+        assertEquals(false, export("hdr", Project(10, "", clips = clips), Way.ENCODE, Way.ENCODE).video!!.hdr)
+    }
+
+    /** Surround sound, a turned video and a file without an index. */
+    @Test fun clipsThatHardlyFitTogether() {
+        val clips = listOf("surround.mp4", "camera.mp4", "stream.ts").mapIndexed { i, f -> Clip(i + 1L, uri(f), 0, 1_000_000) }
+        val made = export("odd", Project(7, "", clips = clips), Way.ENCODE, Way.ENCODE)
+        assertEquals(2, made.sound!!.channels)
+    }
+
+    @Test fun anotherAspectRatio() {
+        val clips = listOf(Clip(1, uri("surround.mp4"), 0, 1_000_000))
+        val whole = export("whole", Project(8, "", clips = clips, frame = Frame(1, 1)), Way.ENCODE, Way.COPY)
+        assertEquals(320 to 320, whole.video!!.let { it.shownWidth to it.shownHeight })
+        val filled = export("filled", Project(9, "", clips = clips, frame = Frame(1, 1, true)), Way.ENCODE, Way.COPY)
+        assertEquals(180 to 180, filled.video!!.let { it.shownWidth to it.shownHeight })
     }
 
     @Test fun musicLeavesThePictureAlone() {

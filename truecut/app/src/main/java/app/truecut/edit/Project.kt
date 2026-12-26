@@ -44,6 +44,16 @@ data class Clip(
     fun toSource(timelineTime: Long) = if (speed == 1f) timelineTime else (timelineTime * speed.toDouble()).roundToLong()
 }
 
+/** The fonts for texts. They come with the app, so they look the same on every phone. [file] is empty for the phone's own font. */
+enum class Lettering(val label: String, val file: String, val hasBold: Boolean = false) {
+    STANDARD("Standard", ""), MONTSERRAT("Montserrat", "Montserrat", true), OSWALD("Oswald", "Oswald", true), ANTON("Anton", "Anton"),
+    BEBAS("Bebas Neue", "BebasNeue"), PLAYFAIR("Playfair", "PlayfairDisplay", true), COMIC("Comic Neue", "ComicNeue", true), CAVEAT("Caveat", "Caveat", true),
+    PACIFICO("Pacifico", "Pacifico"), LOBSTER("Lobster", "Lobster"), MONO("Roboto Mono", "RobotoMono", true),
+}
+
+/** The smallest and largest letters, see [Caption.size]. */
+val LETTERS = .02f..0.6f
+
 data class Caption(
     val id: Long,
     val text: String,
@@ -56,11 +66,20 @@ data class Caption(
     val size: Float = .08f,
     val color: Int = -1,
     val box: Boolean = true,
+    val font: Lettering = Lettering.STANDARD,
+    val bold: Boolean = true,
+    val italic: Boolean = false,
 )
 
 data class Music(val uri: String, val name: String, val length: Long, val volume: Float = .5f, val from: Long = 0, val loop: Boolean = true)
 
 const val SHORTEST = 100_000L
+
+/** The shape of the finished picture. The clips are either shown whole, with black bars, or fill it and lose what sticks out. */
+data class Frame(val wide: Int, val high: Int, val fill: Boolean = false) {
+    val ratio get() = wide / high.toFloat()
+    val label get() = "$wide:$high"
+}
 
 data class Project(
     val id: Long,
@@ -69,6 +88,8 @@ data class Project(
     val clips: List<Clip> = emptyList(),
     val captions: List<Caption> = emptyList(),
     val music: Music? = null,
+    /** Without one the picture has the shape of the largest clip. */
+    val frame: Frame? = null,
 ) {
     val length get() = clips.sumOf { it.length }
 
@@ -143,8 +164,10 @@ fun Project.toJson(): String = JSONObject().apply {
         JSONObject().apply {
             put("id", c.id); put("text", c.text); put("start", c.start); put("end", c.end); put("x", c.x.toDouble()); put("y", c.y.toDouble())
             put("size", c.size.toDouble()); put("color", c.color); put("box", c.box)
+            put("font", c.font.name); put("bold", c.bold); put("italic", c.italic)
         }
     }))
+    frame?.let { f -> put("frame", JSONObject().apply { put("wide", f.wide); put("high", f.high); put("fill", f.fill) }) }
     music?.let { m ->
         put("music", JSONObject().apply {
             put("uri", m.uri); put("name", m.name); put("length", m.length); put("volume", m.volume.toDouble()); put("from", m.from); put("loop", m.loop)
@@ -171,8 +194,11 @@ fun projectFromJson(json: String): Project {
             Caption(
                 c.getLong("id"), c.getString("text"), c.getLong("start"), c.getLong("end"), c.float("x"), c.float("y"), c.float("size"), c.getInt("color"),
                 c.getBoolean("box"),
+                // Projects from the first version don't have these.
+                Lettering.entries.firstOrNull { it.name == c.optString("font") } ?: Lettering.STANDARD, c.optBoolean("bold", true), c.optBoolean("italic", false),
             )
         },
         o.optJSONObject("music")?.let { m -> Music(m.getString("uri"), m.getString("name"), m.getLong("length"), m.float("volume"), m.getLong("from"), m.getBoolean("loop")) },
+        o.optJSONObject("frame")?.let { f -> Frame(f.getInt("wide"), f.getInt("high"), f.getBoolean("fill")) },
     )
 }

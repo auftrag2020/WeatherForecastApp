@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.util.LruCache
+import app.truecut.media.Probe
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -30,7 +31,7 @@ object Thumbs {
         val r = open?.takeIf { it.first == uri }?.second ?: MediaMetadataRetriever().also {
             open?.second?.release()
             open = null
-            it.setDataSource(context, Uri.parse(uri))
+            it.setDataSource(context, Uri.parse(Probe.source(uri)))
             open = uri to it
         }
         // The size is a box the picture is fitted into.

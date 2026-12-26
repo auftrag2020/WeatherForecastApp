@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -58,10 +60,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.truecut.Edge
 import app.truecut.EditorModel
@@ -72,15 +79,22 @@ import app.truecut.clock
 import app.truecut.edit.Caption
 import app.truecut.edit.Clip
 import app.truecut.edit.ExportPlan
+import app.truecut.edit.Frame
+import app.truecut.edit.LETTERS
+import app.truecut.edit.Lettering
 import app.truecut.edit.Music
+import app.truecut.edit.Project
 import app.truecut.edit.Tone
 import app.truecut.edit.canvas
 import app.truecut.edit.clampCaption
 import app.truecut.edit.fpsLabel
+import app.truecut.media.Fonts
 import app.truecut.media.Probe
+import kotlin.math.exp
+import kotlin.math.ln
 import kotlin.math.roundToInt
 
-private enum class Panel { SPEED, VOLUME, COLORS }
+private enum class Panel { SPEED, VOLUME, COLORS, FRAME }
 
 interface EditorActions {
     fun pickVideos()
@@ -90,10 +104,12 @@ interface EditorActions {
     fun crop()
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EditorScreen(m: EditorModel, s: Settings, preview: Preview, act: EditorActions) {
     val p = m.project ?: return
     val plan = m.plan(s)
+    val typing = WindowInsets.isImeVisible
     var panel by remember(m.selected) { mutableStateOf<Panel?>(null) }
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(m.note) {
@@ -103,7 +119,17 @@ fun EditorScreen(m: EditorModel, s: Settings, preview: Preview, act: EditorActio
         if (r == SnackbarResult.ActionPerformed) n.run()
     }
     LaunchedEffect(p, plan == null) { if (plan != null) { preview.show(p); if (!preview.playing) preview.seek(m.time) } }
-    LaunchedEffect(preview.playing) { while (preview.playing) { withFrameMillis { }; m.time = preview.now() } }
+    var played by remember { mutableStateOf(false) }
+    LaunchedEffect(preview.playing) {
+        if (preview.playing) {
+            played = true
+            while (true) { withFrameMillis { }; m.time = preview.now() }
+        } else if (played) {
+            // The last picture came after the last look at the clock.
+            played = false
+            m.time = preview.now()
+        }
+    }
 
     fun seek(t: Long) { preview.pause(); m.time = t; preview.seek(t) }
 
@@ -132,8 +158,9 @@ fun EditorScreen(m: EditorModel, s: Settings, preview: Preview, act: EditorActio
                 else if (plan != null) {
                     val clip = p.at(m.time)?.let { p.clips[it.first] }
                     PreviewBox(
-                        canvas(p, Probe::facts), clip, clip?.let { Probe.facts(it.uri)?.video }, p.captions, m.time, m.selected, preview::attach, { m.selected = it },
-                        { id, dx, dy -> m.change("move$id") { it.editCaption(id) { c -> c.copy(x = (c.x + dx).coerceIn(0f, 1f), y = (c.y + dy).coerceIn(0f, 1f)) } } }, m::settle, Modifier.fillMaxSize(),
+                        canvas(p, Probe::facts), p.frame?.fill == true, clip, clip?.let { Probe.facts(it.uri)?.video }, p.captions, m.time, m.selected, preview::attach, { m.selected = it },
+                        { id, dx, dy -> m.change("move$id") { it.editCaption(id) { c -> c.copy(x = (c.x + dx).coerceIn(0f, 1f), y = (c.y + dy).coerceIn(0f, 1f)) } } },
+                        { id, by -> m.change("size$id") { it.editCaption(id) { c -> c.copy(size = (c.size * by).coerceIn(LETTERS)) } } }, m::settle, Modifier.fillMaxSize(),
                     )
                     preview.error?.let { Text(it, Modifier.background(Color(0xcc000000), RoundedCornerShape(8.dp)).padding(12.dp)) }
                 }
@@ -149,14 +176,18 @@ fun EditorScreen(m: EditorModel, s: Settings, preview: Preview, act: EditorActio
                     TextButton(act::pickVideos) { Icon(Icons.Filled.Add, null, Modifier.size(18.dp)); Text("Video") }
                 }
             }
-            Timeline(
+            if (!typing) Timeline(
                 p, m.time, m.selected, { Probe.facts(it)?.video }, { Probe.facts(it)?.length ?: 0 }, plan?.exact == true || plan?.pictureReasons?.all { "copy points" in it } == true,
                 object : TimelineActions {
                     override fun scrub(time: Long) = seek(time)
                     override fun scrubbing(on: Boolean) = preview.scrubbing(on)
                     override fun select(id: Long?) { m.settle(); m.selected = id }
                     override fun peek(id: Long, sourceTime: Long) { preview.pause(); preview.peek(p.clips.indexOfFirst { it.id == id }, sourceTime) }
-                    override fun trim(id: Long, edge: Edge, to: Long) = m.trim(id, edge, to)
+                    override fun trim(id: Long, edge: Edge, to: Long) {
+                        m.trim(id, edge, to)
+                        // A changed project is shown anyway.
+                        if (m.project === p) preview.seek(m.time)
+                    }
                     override fun captionTimes(id: Long, start: Long, end: Long) = m.change { it.editCaption(id) { c -> clampCaption(c.copy(start = start, end = end), p.length) } }
                 },
                 Modifier.height(if (p.music != null) 148.dp else if (p.captions.isNotEmpty()) 120.dp else 92.dp),
@@ -166,32 +197,35 @@ fun EditorScreen(m: EditorModel, s: Settings, preview: Preview, act: EditorActio
                     val clip = m.clip
                     val caption = m.caption
                     val music = p.music?.takeIf { m.selected == EditorModel.MUSIC }
+                    fun toggle(to: Panel) { m.settle(); panel = if (panel == to) null else to }
+                    if (panel == Panel.FRAME && caption == null && music == null) FramePanel(p, m)
                     when {
                         clip != null -> {
                             when (panel) {
                                 Panel.SPEED -> SpeedPanel(clip, m, plan)
                                 Panel.VOLUME -> Slide("Volume", clip.volume, 0f..1f, "${(clip.volume * 100).roundToInt()} %", m::settle) { v -> m.change("volume${clip.id}") { it.edit(clip.id) { c -> c.copy(volume = (v * 20).roundToInt() / 20f) } } }
                                 Panel.COLORS -> ColorPanel(clip, m)
-                                null -> {}
+                                else -> {}
                             }
-                            fun toggle(to: Panel) { m.settle(); panel = if (panel == to) null else to }
                             Tools {
                                 Tool("Split", painterResource(R.drawable.ic_cut)) { preview.pause(); m.split() }
                                 Tool("Delete", rememberVectorPainter(Icons.Filled.Delete)) { m.change { it.remove(clip.id) } }
                                 Tool("Speed", painterResource(R.drawable.ic_speed), panel == Panel.SPEED) { toggle(Panel.SPEED) }
                                 Tool("Volume", painterResource(R.drawable.ic_volume), panel == Panel.VOLUME) { toggle(Panel.VOLUME) }
                                 Tool("Crop, turn", painterResource(R.drawable.ic_crop)) { preview.pause(); act.crop() }
+                                Tool("Aspect ratio", painterResource(R.drawable.ic_frame), panel == Panel.FRAME) { toggle(Panel.FRAME) }
                                 Tool("Colours", painterResource(R.drawable.ic_colors), panel == Panel.COLORS) { toggle(Panel.COLORS) }
                                 Tool("Copy", painterResource(R.drawable.ic_copy)) { m.change { it.duplicate(clip.id) } }
                                 Tool("Earlier", rememberVectorPainter(Icons.AutoMirrored.Filled.KeyboardArrowLeft), enabled = p.clips.first() != clip) { m.change { it.move(clip.id, -1) }; seek(m.project!!.startOf(m.project!!.clips.indexOfFirst { it.id == clip.id })) }
                                 Tool("Later", rememberVectorPainter(Icons.AutoMirrored.Filled.KeyboardArrowRight), enabled = p.clips.last() != clip) { m.change { it.move(clip.id, 1) }; seek(m.project!!.startOf(m.project!!.clips.indexOfFirst { it.id == clip.id })) }
                             }
                         }
-                        caption != null -> CaptionPanel(caption, m)
+                        caption != null -> CaptionPanel(caption, m, typing)
                         music != null -> MusicPanel(music, m)
                         else -> Tools {
                             Tool("Split", painterResource(R.drawable.ic_cut), enabled = plan != null) { preview.pause(); m.split() }
                             Tool("Text", painterResource(R.drawable.ic_text), enabled = plan != null) { preview.pause(); m.addCaption() }
+                            Tool("Aspect ratio", painterResource(R.drawable.ic_frame), panel == Panel.FRAME, enabled = plan != null) { toggle(Panel.FRAME) }
                             Tool("Music", painterResource(R.drawable.ic_music), enabled = plan != null) { if (p.music != null) m.selected = EditorModel.MUSIC else act.pickMusic() }
                         }
                     }
@@ -261,12 +295,53 @@ private fun ColorPanel(clip: Clip, m: EditorModel) {
     }
 }
 
+private val FRAMES = listOf(16 to 9, 9 to 16, 1 to 1, 4 to 5, 4 to 3, 3 to 4, 21 to 9)
+
+/** The shape of the finished picture. */
 @Composable
-private fun CaptionPanel(c: Caption, m: EditorModel) {
+private fun FramePanel(p: Project, m: EditorModel) {
+    fun set(f: Frame?) { m.settle(); m.change { it.copy(frame = f) } }
+    val f = p.frame
+    val hint = MaterialTheme.typography.bodySmall
+    Column {
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(f == null, { set(null) }, { Text("Original") })
+            FRAMES.forEach { (w, h) ->
+                val new = Frame(w, h, f?.fill == true)
+                FilterChip(f == new, { set(new) }, { Text(new.label) })
+            }
+        }
+        if (f != null) Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(!f.fill, { set(f.copy(fill = false)) }, { Text("Whole picture") })
+            FilterChip(f.fill, { set(f.copy(fill = true)) }, { Text("Fill, cut off edges") })
+        }
+        val (w, h) = canvas(p, Probe::facts)
+        Text("Video size: $w × $h", Modifier.padding(horizontal = 16.dp), style = hint, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun CaptionPanel(c: Caption, m: EditorModel, typing: Boolean) {
+    val focus = LocalFocusManager.current
     fun set(key: String?, change: (Caption) -> Caption) = m.change(key?.let { it + c.id }) { it.editCaption(c.id, change) }
     Column {
-        OutlinedTextField(c.text, { v -> set("text") { it.copy(text = v) } }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), label = { Text("Text") }, maxLines = 3)
-        Slide("Size", c.size, .03f..0.3f, "${(c.size * 100).roundToInt()}", m::settle) { v -> set("size") { it.copy(size = v) } }
+        OutlinedTextField(c.text, { v -> set("text") { it.copy(text = v) } }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), label = { Text("Text") }, maxLines = 2)
+        // The keyboard needs the room. Everything else comes back when it closes.
+        if (typing) {
+            TextButton({ focus.clearFocus() }, Modifier.align(Alignment.End).padding(horizontal = 8.dp)) { Text("Font and size") }
+            return@Column
+        }
+        Row(Modifier.padding(top = 4.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val fonts = Fonts.get(LocalContext.current)
+            // Each name is written in its own font.
+            Lettering.entries.forEach { l ->
+                FilterChip(c.font == l, { set(null) { it.copy(font = l) } }, { Text(l.label, fontFamily = FontFamily(fonts.of(l)), style = MaterialTheme.typography.titleMedium, maxLines = 1) })
+            }
+        }
+        // Even steps on the slider feel even when the letters grow by factors.
+        val low = ln(LETTERS.start)
+        val high = ln(LETTERS.endInclusive)
+        Slide("Text size", ln(c.size), low..high, "${(c.size * 100).roundToInt()}", m::settle) { v -> set("size") { it.copy(size = exp(v).coerceIn(LETTERS)) } }
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             listOf("White" to 0xffffffff, "Black" to 0xff000000, "Yellow" to 0xffffe14d, "Red" to 0xffff4d5e, "Green" to 0xff3ddc84, "Blue" to 0xff4aa8ff).forEach { (name, argb) ->
                 val color = Color(argb)
@@ -275,6 +350,8 @@ private fun CaptionPanel(c: Caption, m: EditorModel) {
                         .clickable { set(null) { it.copy(color = color.toArgb()) } }.semantics { contentDescription = name }.padding(3.dp).background(color, CircleShape),
                 )
             }
+            FilterChip(c.bold, { set(null) { it.copy(bold = !it.bold) } }, { Text("Bold", fontWeight = FontWeight.Bold) })
+            FilterChip(c.italic, { set(null) { it.copy(italic = !it.italic) } }, { Text("Italic", fontStyle = FontStyle.Italic) })
             FilterChip(c.box, { set(null) { it.copy(box = !it.box) } }, { Text("Background") })
         }
         Row(Modifier.padding(horizontal = 8.dp)) {
