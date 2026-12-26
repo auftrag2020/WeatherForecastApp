@@ -109,7 +109,8 @@ interface EditorActions {
 fun EditorScreen(m: EditorModel, s: Settings, preview: Preview, act: EditorActions) {
     val p = m.project ?: return
     val plan = m.plan(s)
-    val typing = WindowInsets.isImeVisible
+    // Only while a text is edited, because phones sometimes report a keyboard that isn't there.
+    val typing = WindowInsets.isImeVisible && m.caption != null
     var panel by remember(m.selected) { mutableStateOf<Panel?>(null) }
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(m.note) {
