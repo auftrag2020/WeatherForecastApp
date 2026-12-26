@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -21,7 +22,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -32,6 +37,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -39,6 +45,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -56,7 +64,9 @@ import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
@@ -82,6 +92,7 @@ import app.truecut.edit.ExportPlan
 import app.truecut.edit.Frame
 import app.truecut.edit.LETTERS
 import app.truecut.edit.Lettering
+import app.truecut.edit.Look
 import app.truecut.edit.Music
 import app.truecut.edit.Project
 import app.truecut.edit.Tone
@@ -332,36 +343,102 @@ private fun CaptionPanel(c: Caption, m: EditorModel, typing: Boolean) {
             TextButton({ focus.clearFocus() }, Modifier.align(Alignment.End).padding(horizontal = 8.dp)) { Text("Font and size") }
             return@Column
         }
-        Row(Modifier.padding(top = 4.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val fonts = Fonts.get(LocalContext.current)
-            // Each name is written in its own font.
-            Lettering.entries.forEach { l ->
-                FilterChip(c.font == l, { set(null) { it.copy(font = l) } }, { Text(l.label, fontFamily = FontFamily(fonts.of(l)), style = MaterialTheme.typography.titleMedium, maxLines = 1) })
-            }
+        var mixing by remember(c.id) { mutableStateOf(false) }
+        if (mixing) ColorMixer(c.color, m::settle) { v -> set("color") { it.copy(color = v) } }
+        else {
+            FontPicker(c) { l -> set(null) { it.copy(font = l) } }
+            // Even steps on the slider feel even when the letters grow by factors.
+            val low = ln(LETTERS.start)
+            val high = ln(LETTERS.endInclusive)
+            Slide("Text size", ln(c.size), low..high, "${(c.size * 100).roundToInt()}", m::settle) { v -> set("size") { it.copy(size = exp(v).coerceIn(LETTERS)) } }
         }
-        // Even steps on the slider feel even when the letters grow by factors.
-        val low = ln(LETTERS.start)
-        val high = ln(LETTERS.endInclusive)
-        Slide("Text size", ln(c.size), low..high, "${(c.size * 100).roundToInt()}", m::settle) { v -> set("size") { it.copy(size = exp(v).coerceIn(LETTERS)) } }
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            listOf("White" to 0xffffffff, "Black" to 0xff000000, "Yellow" to 0xffffe14d, "Red" to 0xffff4d5e, "Green" to 0xff3ddc84, "Blue" to 0xff4aa8ff).forEach { (name, argb) ->
+            Swatch("Mix your own colour", Brush.sweepGradient(RAINBOW), mixing) { m.settle(); mixing = !mixing }
+            TEXT_COLORS.forEach { (name, argb) ->
                 val color = Color(argb)
-                Box(
-                    Modifier.size(36.dp).clip(CircleShape).background(if (c.color == color.toArgb()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)
-                        .clickable { set(null) { it.copy(color = color.toArgb()) } }.semantics { contentDescription = name }.padding(3.dp).background(color, CircleShape),
-                )
+                Swatch(name, SolidColor(color), !mixing && c.color == color.toArgb()) { m.settle(); mixing = false; set(null) { it.copy(color = color.toArgb()) } }
             }
-            FilterChip(c.bold, { set(null) { it.copy(bold = !it.bold) } }, { Text("Bold", fontWeight = FontWeight.Bold) })
-            FilterChip(c.italic, { set(null) { it.copy(italic = !it.italic) } }, { Text("Italic", fontStyle = FontStyle.Italic) })
-            FilterChip(c.box, { set(null) { it.copy(box = !it.box) } }, { Text("Background") })
         }
-        Row(Modifier.padding(horizontal = 8.dp)) {
-            TextButton({ m.change { it.remove(c.id) } }) { Text("Delete") }
-            Spacer(Modifier.weight(1f))
+        Row(Modifier.padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(c.bold && c.font.hasBold, { set(null) { it.copy(bold = !it.bold) } }, { Text("Bold", fontWeight = FontWeight.Bold) }, enabled = c.font.hasBold)
+                FilterChip(c.italic, { set(null) { it.copy(italic = !it.italic) } }, { Text("Italic", fontStyle = FontStyle.Italic) })
+                FilterChip(c.box, { set(null) { it.copy(box = !it.box) } }, { Text("Background") })
+            }
+            IconButton({ m.change { it.remove(c.id) } }) { Icon(Icons.Filled.Delete, "Delete text") }
             TextButton({ m.settle(); m.selected = null }) { Text("Done") }
         }
     }
 }
+
+/** The fonts in groups. Each name is written in its own font. */
+@Composable
+private fun FontPicker(c: Caption, pick: (Lettering) -> Unit) {
+    val fonts = Fonts.get(LocalContext.current)
+    var look by remember(c.id) { mutableStateOf(c.font.look) }
+    Row(Modifier.padding(top = 4.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
+        Look.entries.forEach { l ->
+            val on = l == look
+            Text(
+                l.label, Modifier.clip(CircleShape).selectable(on, role = Role.Tab) { look = l }.padding(horizontal = 10.dp, vertical = 8.dp),
+                if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge, maxLines = 1,
+            )
+        }
+    }
+    val group = Lettering.entries.filter { it.look == look }
+    // A new list for each group, which starts at the chosen font.
+    val list = remember(look) { LazyListState(group.indexOf(c.font).coerceAtLeast(0)) }
+    LazyRow(state = list, contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(group, { it.name }) { l ->
+            FilterChip(c.font == l, { pick(l) }, { Text(l.label, fontFamily = FontFamily(fonts.of(l, c.bold)), style = MaterialTheme.typography.titleMedium, maxLines = 1) })
+        }
+    }
+}
+
+private val TEXT_COLORS = listOf(
+    "White" to 0xffffffff, "Black" to 0xff000000, "Light grey" to 0xffc9ced6, "Grey" to 0xff7b8494,
+    "Yellow" to 0xffffe14d, "Gold" to 0xffffb800, "Orange" to 0xffff8a1f, "Coral" to 0xffff6f61, "Red" to 0xffff4d5e, "Dark red" to 0xffb3001b,
+    "Pink" to 0xffff4fa3, "Light pink" to 0xffffb3d1, "Magenta" to 0xffe833ff, "Purple" to 0xff9b5cff, "Lavender" to 0xffcdb8ff,
+    "Dark blue" to 0xff1f3bb3, "Blue" to 0xff4aa8ff, "Light blue" to 0xffa8dcff, "Cyan" to 0xff1fe5ff, "Turquoise" to 0xff17c3b2,
+    "Mint" to 0xffa8f5d0, "Green" to 0xff3ddc84, "Neon green" to 0xffa6ff00, "Dark green" to 0xff14713d, "Beige" to 0xfff3dfc1, "Brown" to 0xff8a5a33,
+)
+
+private val RAINBOW = (0..6).map { Color.hsv(it * 60f % 360f, 1f, 1f) }
+
+@Composable
+private fun Swatch(name: String, fill: Brush, on: Boolean, action: () -> Unit) = Box(
+    Modifier.size(36.dp).clip(CircleShape).background(if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)
+        .selectable(on, role = Role.RadioButton, onClick = action).semantics { contentDescription = name }.padding(if (on) 4.dp else 1.dp).background(fill, CircleShape),
+)
+
+/** Hue, strength and brightness. */
+@Composable
+private fun ColorMixer(color: Int, done: () -> Unit, change: (Int) -> Unit) {
+    // Kept here, because white, grey and black don't say which hue the slider was on.
+    var hsv by remember { mutableStateOf(FloatArray(3).also { android.graphics.Color.colorToHSV(color, it) }) }
+    // Undo and redo change the colour from outside.
+    val now = if (android.graphics.Color.HSVToColor(hsv) == color) hsv else FloatArray(3).also { android.graphics.Color.colorToHSV(color, it) }
+    fun set(h: Float, s: Float, v: Float) { hsv = floatArrayOf(h, s, v); change(android.graphics.Color.HSVToColor(hsv)) }
+    val (h, s, v) = now
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+        // On white, grey or black a new hue would change nothing to see, so it starts strong.
+        ColorSlide("Colour", h, 0f..360f, RAINBOW, done) { if (s < .05f || v < .05f) set(it, 1f, 1f) else set(it, s, v) }
+        ColorSlide("Strength", s, 0f..1f, listOf(Color.hsv(h, 0f, v), Color.hsv(h, 1f, v)), done) { set(h, it, v) }
+        ColorSlide("Lightness", v, 0f..1f, listOf(Color.Black, Color.hsv(h, s, 1f)), done) { set(h, s, it) }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ColorSlide(title: String, value: Float, range: ClosedFloatingPointRange<Float>, colors: List<Color>, done: () -> Unit, change: (Float) -> Unit) =
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.width(84.dp), style = MaterialTheme.typography.bodyMedium)
+        Slider(
+            value, change, Modifier.weight(1f).height(44.dp).semantics { contentDescription = title }, valueRange = range, onValueChangeFinished = done,
+            colors = SliderDefaults.colors(thumbColor = MaterialTheme.colorScheme.onSurface),
+            track = { Box(Modifier.fillMaxWidth().height(14.dp).background(Brush.horizontalGradient(colors), CircleShape)) },
+        )
+    }
 
 @Composable
 private fun MusicPanel(music: Music, m: EditorModel) {
