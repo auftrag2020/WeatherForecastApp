@@ -28,7 +28,7 @@ class Exporter(private val context: Context) {
     suspend fun export(project: Project, settings: Settings, progress: (Float) -> Unit): Exported = withContext(Dispatchers.IO) {
         folder.deleteRecursively()
         folder.mkdirs()
-        project.clips.forEach { Probe.read(context, it.uri) }
+        project.files.forEach { Probe.read(context, it) }
         val plan = plan(project, settings.codec, settings.fidelity, Probe::facts)
         // Rendered tracks are written once on their own and once into the finished file.
         val needed = plan.estimatedBytes * (if (plan.picture == Way.ENCODE) 2 else 1) + 50_000_000

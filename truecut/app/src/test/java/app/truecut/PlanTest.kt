@@ -25,6 +25,16 @@ import app.truecut.edit.fpsLabel
 import app.truecut.edit.nearestKeyframe
 import app.truecut.edit.plan
 import app.truecut.edit.thinTo
+import app.truecut.edit.Anim
+import app.truecut.edit.Filter
+import app.truecut.edit.Motion
+import app.truecut.edit.Overlay
+import app.truecut.edit.Pose
+import app.truecut.edit.Transition
+import app.truecut.edit.fade
+import app.truecut.edit.lookMatrix
+import app.truecut.edit.pose
+import app.truecut.edit.rows
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -83,7 +93,7 @@ class PlanTest {
     }
 
     @Test fun soundIsDecidedOnItsOwn() {
-        val music = project(clip()).copy(music = Music("m", "m", 5 * S))
+        val music = project(clip()).copy(sounds = listOf(Music("m", "m", 5 * S)))
         assertEquals(Way.COPY to Way.ENCODE, planOf(music).let { it.picture to it.sound })
         assertEquals(Way.NONE, planOf(project(clip().copy(volume = 0f))).sound)
         assertEquals(Way.ENCODE, planOf(project(clip(), clip("mute", id = 2))).sound)
@@ -183,5 +193,95 @@ class PlanTest {
         val p = planOf(project(clip("hdr").copy(mirror = true)))
         assertTrue(differences(p, files["hdr"]!!.video!!).isEmpty())
         assertEquals(2, differences(p, video()).size)
+    }
+
+    // Pictures, overlays and effects
+
+    private val still = MediaFacts(1000 * S, 1, VideoFacts(6000, 4000, 0, 30f, 0, "image/png", false, "picture", false, longArrayOf(0), still = true), null)
+
+    @Test fun picturesDontChangeTheSizeOfTheVideo() {
+        files["photo"] = still
+        val r = planOf(project(clip(), clip("photo", 0, 3 * S, 2)))
+        assertEquals(1440 to 3200, r.width to r.height)
+        assertEquals(listOf("Pictures"), r.pictureReasons)
+        assertEquals(120f, r.fps)
+        assertEquals(60_000_000, r.bitrate)
+        // Without a video the photo decides, as far as phones can encode it.
+        val alone = planOf(project(clip("photo", 0, 3 * S)))
+        assertEquals(3240 to 2160, alone.width to alone.height)
+        assertEquals(H264, alone.mimes[0])
+        assertTrue(alone.bitrate in 20_000_000..80_000_000)
+    }
+
+    @Test fun effectsSayWhyTheyNeedEncoding() {
+        fun why(p: Project) = planOf(p).pictureReasons
+        assertEquals(listOf("Colours"), why(project(clip().copy(filter = Filter.NOIR))))
+        assertEquals(emptyList<String>(), why(project(clip().copy(filter = Filter.NOIR, strength = 0f))))
+        assertEquals(listOf("Dark corners"), why(project(clip().copy(vignette = .5f))))
+        assertEquals(listOf("Movement"), why(project(clip().copy(motion = Motion.IN))))
+        assertEquals(listOf("Transitions"), why(project(clip(), clip("b", id = 2).copy(enter = Transition.BLACK))))
+        // The first clip has nothing before it.
+        assertEquals(emptyList<String>(), why(project(clip().copy(enter = Transition.WIPE))))
+        val over = planOf(project(clip()).copy(overlays = listOf(Overlay(5, "b", S, 3 * S))))
+        assertEquals(listOf("Overlays"), over.pictureReasons)
+        assertEquals(listOf("Overlays"), over.soundReasons)
+        assertEquals(Way.COPY, planOf(project(clip()).copy(overlays = listOf(Overlay(5, "mute", S, 3 * S)))).sound)
+        assertEquals(listOf("Fading"), planOf(project(clip().copy(fadeOut = S))).soundReasons)
+    }
+
+    @Test fun hdrOnlyStaysWhereItCan() {
+        files["photo"] = still
+        val hdr = project(clip("hdr"), clip("hdr", id = 2))
+        assertTrue(planOf(hdr).hdr)
+        assertTrue(planOf(hdr.copy(overlays = listOf(Overlay(5, "photo", 0, S)))).hdr)
+        for (p in listOf(hdr.copy(overlays = listOf(Overlay(5, "a", 0, S))), hdr.copy(clips = hdr.clips + clip("photo", id = 3)), hdr.edit(2) { it.copy(enter = Transition.DISSOLVE) })) {
+            assertTrue(planOf(p).flatten)
+            assertTrue(planOf(p).pictureReasons.any { it.startsWith("HDR becomes") })
+        }
+    }
+
+    @Test fun freezingCutsTheClip() {
+        val c = clip().copy(turns = 1, tone = Tone(.1f), speed = 2f, enter = Transition.WIPE, fadeIn = S, fadeOut = S)
+        val (p, id) = project(clip("b", id = 9), c).freeze(1, 4 * S, "photo", 7 * S)!!
+        assertEquals(listOf("b", "a", "photo", "a"), p.clips.map { it.uri })
+        assertEquals(id, p.clips[2].id)
+        assertEquals(4, p.clips.map { it.id }.toSet().size)
+        assertEquals(10 * S + 2 * S + 7 * S + 3 * S, p.length)
+        assertEquals(Triple(1, Tone(.1f), Transition.NONE), p.clips[2].let { Triple(it.turns, it.tone, it.enter) })
+        // The sound still rises once at the start and falls once at the end.
+        assertEquals(listOf(S to 0L, 0L to S), listOf(p.clips[1], p.clips[3]).map { it.fadeIn to it.fadeOut })
+        assertEquals(listOf("a", "photo"), project(clip()).freeze(1, 10 * S, "photo", S)!!.first.clips.map { it.uri })
+        assertEquals(listOf("photo", "a"), project(clip()).freeze(1, 0, "photo", S)!!.first.clips.map { it.uri })
+    }
+
+    @Test fun animationsStartAndEndWhereTheyShould() {
+        for (a in Anim.entries) {
+            assertEquals(a.name, Pose.REST, pose(a, a, 0, 4 * S, 2 * S + 100_000))
+            assertEquals(a.name, 1f, pose(a, Anim.NONE, 0, 4 * S, 2 * S - 1).scale, .01f)
+            if (a != Anim.NONE) assertTrue(a.name, pose(a, Anim.NONE, 0, 4 * S, 0).let { it.alpha == 0f || it.letters == 0f })
+        }
+        assertEquals(.5f, fade(S, 10 * S, 2 * S, 0), .001f)
+        assertEquals(.25f, fade(9 * S + S / 2, 10 * S, 2 * S, 2 * S), .001f)
+        assertEquals(1f, fade(5 * S, 10 * S, 2 * S, 2 * S), 0f)
+    }
+
+    @Test fun soundsEndWhereTheyShould() {
+        val m = Music("m", "m", 4 * S, from = S, loop = false, start = 2 * S)
+        assertEquals(5 * S, m.stops(10 * S))
+        assertEquals(3 * S, m.stops(3 * S))
+        assertEquals(10 * S, m.copy(loop = true).stops(10 * S))
+        assertEquals(4 * S, m.copy(end = 4 * S).stops(10 * S))
+    }
+
+    @Test fun whatOverlapsGetsItsOwnRow() {
+        val r = rows(listOf(Triple(1L, 0L, 5 * S), Triple(2L, 4 * S, 6 * S), Triple(3L, 5 * S, 9 * S), Triple(4L, 5 * S, 6 * S)))
+        assertEquals(mapOf(1L to 0, 2L to 1, 3L to 0, 4L to 2), r)
+    }
+
+    @Test fun filtersKeepBlackWhiteAndGreyInRange() {
+        for (f in Filter.entries.filter { it != Filter.NONE }) for (grey in listOf(0f, .5f, 1f)) lookMatrix(clip().copy(filter = f))!!.forEach { row ->
+            val v = (row[0] + row[1] + row[2]) * grey + row[3]
+            assertTrue("$f $grey $v", v in -.35f..1.45f && (grey != .5f || v in .2f..0.8f))
+        }
     }
 }

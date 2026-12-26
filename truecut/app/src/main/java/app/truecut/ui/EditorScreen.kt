@@ -1,5 +1,7 @@
 package app.truecut.ui
 
+import android.net.Uri
+import android.view.TextureView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -34,8 +36,10 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -80,36 +84,53 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.truecut.Edge
 import app.truecut.EditorModel
 import app.truecut.Preview
 import app.truecut.R
 import app.truecut.Settings
 import app.truecut.clock
+import app.truecut.edit.Anim
+import app.truecut.edit.Bars
 import app.truecut.edit.Caption
 import app.truecut.edit.Clip
 import app.truecut.edit.ExportPlan
+import app.truecut.edit.Filter
 import app.truecut.edit.Frame
 import app.truecut.edit.LETTERS
 import app.truecut.edit.Lettering
 import app.truecut.edit.Look
+import app.truecut.edit.Mask
+import app.truecut.edit.Motion
 import app.truecut.edit.Music
+import app.truecut.edit.OVERLAYS
+import app.truecut.edit.Overlay
 import app.truecut.edit.Project
 import app.truecut.edit.Tone
+import app.truecut.edit.Transition
 import app.truecut.edit.canvas
 import app.truecut.edit.clampCaption
 import app.truecut.edit.fpsLabel
+import app.truecut.edit.shownSize
 import app.truecut.media.Fonts
 import app.truecut.media.Probe
+import app.truecut.seconds
+import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
-private enum class Panel { SPEED, VOLUME, COLORS, FRAME }
+private enum class Panel { SPEED, VOLUME, COLORS, FRAME, FILTER, TRANSITION, MOTION, LENGTH, STICKERS, FADE, SHAPE, ANIMATION, OPACITY }
 
 interface EditorActions {
     fun pickVideos()
     fun pickMusic()
+    fun pickOverlay()
+    /** Asks for the microphone when that wasn't done yet. */
+    fun record()
     fun replace(uri: String)
     fun export()
     fun crop()
@@ -122,7 +143,9 @@ fun EditorScreen(m: EditorModel, s: Settings, preview: Preview, act: EditorActio
     val plan = m.plan(s)
     // Only while a text is edited, because phones sometimes report a keyboard that isn't there.
     val typing = WindowInsets.isImeVisible && m.caption != null
-    var panel by remember(m.selected) { mutableStateOf<Panel?>(null) }
+    // What a tap on the timeline opens together with the clip that it selects.
+    var opening by remember { mutableStateOf<Panel?>(null) }
+    var panel by remember(m.selected) { mutableStateOf(opening).also { opening = null } }
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(m.note) {
         val n = m.note ?: return@LaunchedEffect
@@ -135,15 +158,22 @@ fun EditorScreen(m: EditorModel, s: Settings, preview: Preview, act: EditorActio
     LaunchedEffect(preview.playing) {
         if (preview.playing) {
             played = true
-            while (true) { withFrameMillis { }; m.time = preview.now() }
+            while (true) { withFrameMillis { }; m.time = preview.now(); preview.tick(m.time) }
         } else if (played) {
             // The last picture came after the last look at the clock.
             played = false
             m.time = preview.now()
+            m.stopVoice()
         }
+    }
+    LaunchedEffect(m.recording != null) {
+        preview.silent = m.recording != null
+        if (m.recording != null) preview.play() else preview.pause()
     }
 
     fun seek(t: Long) { preview.pause(); m.time = t; preview.seek(t) }
+    /** Plays from here, so that a chosen animation is seen. */
+    fun show(t: Long) { seek(max(0, t)); preview.play() }
 
     Scaffold(
         // The bars at the top and bottom leave room for the system themselves.
@@ -162,18 +192,22 @@ fun EditorScreen(m: EditorModel, s: Settings, preview: Preview, act: EditorActio
         Column(Modifier.padding(room).fillMaxSize()) {
             if (m.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             Box(Modifier.weight(1f).fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
-                val lost = p.clips.firstOrNull { it.uri in m.missing }
+                val lost = p.files.firstOrNull { it in m.missing }
                 if (lost != null) Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.widthIn(max = 340.dp)) {
-                    Text("A video of this project can't be opened any more. Choose it again to go on.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Button({ act.replace(lost.uri) }, Modifier.padding(top = 12.dp)) { Text("Choose the video") }
-                } else if (p.clips.isEmpty()) Button(act::pickVideos) { Text("Add video") }
+                    Text("A file of this project can't be opened any more: ${Probe.name(LocalContext.current, Uri.parse(lost))}. Choose it again to go on.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Button({ act.replace(lost) }, Modifier.padding(top = 12.dp)) { Text("Choose the file") }
+                } else if (p.clips.isEmpty()) Button(act::pickVideos) { Text("Add videos or pictures") }
                 else if (plan != null) {
-                    val clip = p.at(m.time)?.let { p.clips[it.first] }
-                    PreviewBox(
-                        canvas(p, Probe::facts), p.frame?.fill == true, clip, clip?.let { Probe.facts(it.uri)?.video }, p.captions, m.time, m.selected, preview::attach, { m.selected = it },
-                        { id, dx, dy -> m.change("move$id") { it.editCaption(id) { c -> c.copy(x = (c.x + dx).coerceIn(0f, 1f), y = (c.y + dy).coerceIn(0f, 1f)) } } },
-                        { id, by -> m.change("size$id") { it.editCaption(id) { c -> c.copy(size = (c.size * by).coerceIn(LETTERS)) } } }, m::settle, Modifier.fillMaxSize(),
-                    )
+                    PreviewBox(p, canvas(p, Probe::facts), m.time, preview.playing, m.selected, object : PreviewActions {
+                        override fun attach(view: TextureView) = preview.attach(view)
+                        override fun overlay(id: Long, view: TextureView?) = preview.overlay(id, view)
+                        override fun select(id: Long?) { m.settle(); m.selected = id }
+                        override fun place(id: Long, x: Float, y: Float) = m.change("move$id") { it.editCaption(id) { c -> c.copy(x = x, y = y) }.editOverlay(id) { o -> o.copy(x = x, y = y) } }
+                        override fun resize(id: Long, by: Float) = m.change("size$id") { it.editCaption(id) { c -> c.copy(size = (c.size * by).coerceIn(LETTERS)) }.editOverlay(id) { o -> o.copy(size = (o.size * by).coerceIn(OVERLAYS)) } }
+                        // Together with the size, because one movement does both.
+                        override fun turn(id: Long, to: Float) = m.change("size$id") { it.editCaption(id) { c -> c.copy(angle = to) }.editOverlay(id) { o -> o.copy(angle = to) } }
+                        override fun moved() = m.settle()
+                    }, Modifier.fillMaxSize())
                     preview.error?.let { Text(it, Modifier.background(Color(0xcc000000), RoundedCornerShape(8.dp)).padding(12.dp)) }
                 }
                 // Here it covers neither the timeline nor the tools.
@@ -185,7 +219,7 @@ fun EditorScreen(m: EditorModel, s: Settings, preview: Preview, act: EditorActio
                     if (preview.playing) Icon(painterResource(R.drawable.ic_pause), "Pause") else Icon(Icons.Filled.PlayArrow, "Play", Modifier.size(32.dp))
                 }
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
-                    TextButton(act::pickVideos) { Icon(Icons.Filled.Add, null, Modifier.size(18.dp)); Text("Video") }
+                    TextButton(act::pickVideos) { Icon(Icons.Filled.Add, null, Modifier.size(18.dp)); Text("Clip") }
                 }
             }
             if (!typing) Timeline(
@@ -200,50 +234,175 @@ fun EditorScreen(m: EditorModel, s: Settings, preview: Preview, act: EditorActio
                         // A changed project is shown anyway.
                         if (m.project === p) preview.seek(m.time)
                     }
-                    override fun captionTimes(id: Long, start: Long, end: Long) = m.change { it.editCaption(id) { c -> clampCaption(c.copy(start = start, end = end), p.length) } }
+                    override fun times(id: Long, start: Long, end: Long, moved: Boolean) = when {
+                        p.overlays.any { it.id == id } -> m.overlayTimes(id, start, end, moved)
+                        p.sounds.any { it.id == id } -> m.soundTimes(id, start, end, moved)
+                        else -> m.change { it.editCaption(id) { c -> clampCaption(c.copy(start = start, end = end), p.length) } }
+                    }
+                    override fun transition(id: Long) {
+                        m.settle()
+                        if (m.selected == id) panel = Panel.TRANSITION else { opening = Panel.TRANSITION; m.selected = id }
+                    }
                 },
-                Modifier.height(if (p.music != null) 148.dp else if (p.captions.isNotEmpty()) 120.dp else 92.dp),
+                Modifier.height(timelineHeight(p)),
             )
             Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.navigationBarsPadding().imePadding().padding(vertical = 8.dp)) {
                     val clip = m.clip
                     val caption = m.caption
-                    val music = p.music?.takeIf { m.selected == EditorModel.MUSIC }
+                    val sound = m.sound
+                    val overlay = m.overlay
                     fun toggle(to: Panel) { m.settle(); panel = if (panel == to) null else to }
-                    if (panel == Panel.FRAME && caption == null && music == null) FramePanel(p, m)
+                    @Composable fun Open(to: Panel, name: String, icon: Int) = Tool(name, painterResource(icon), panel == to) { toggle(to) }
+                    val bin = rememberVectorPainter(Icons.Filled.Delete)
+                    if (panel == Panel.FRAME && (clip != null || m.selected == null)) FramePanel(p, m)
                     when {
                         clip != null -> {
+                            val still = Probe.facts(clip.uri)?.video?.still == true
+                            fun set(key: String?, change: (Clip) -> Clip) = m.change(key?.let { it + clip.id }) { it.edit(clip.id, change) }
                             when (panel) {
                                 Panel.SPEED -> SpeedPanel(clip, m, plan)
-                                Panel.VOLUME -> Slide("Volume", clip.volume, 0f..1f, "${(clip.volume * 100).roundToInt()} %", m::settle) { v -> m.change("volume${clip.id}") { it.edit(clip.id) { c -> c.copy(volume = (v * 20).roundToInt() / 20f) } } }
+                                Panel.VOLUME -> Column {
+                                    Percent("Volume", clip.volume, m::settle) { v -> set("volume") { it.copy(volume = v) } }
+                                    FadeSlides(clip.fadeIn, clip.fadeOut, clip.length, m::settle, { v -> set("fadeIn") { it.copy(fadeIn = v) } }, { v -> set("fadeOut") { it.copy(fadeOut = v) } })
+                                }
                                 Panel.COLORS -> ColorPanel(clip, m)
+                                Panel.FILTER -> Column {
+                                    Chips(Filter.entries, clip.filter, { it.label }) { f -> set(null) { it.copy(filter = f) } }
+                                    if (clip.filter != Filter.NONE) Percent("Strength of the filter", clip.strength, m::settle) { v -> set("strength") { it.copy(strength = v) } }
+                                }
+                                Panel.TRANSITION -> Column {
+                                    if (p.clips.first() == clip) Hint("This is the first clip. Transitions are between two clips.")
+                                    else {
+                                        // Starting a little earlier shows what was chosen.
+                                        Chips(Transition.entries, clip.enter, { it.label }) { e -> set(null) { it.copy(enter = e) }; seek(max(0, p.startOf(p.clips.indexOf(clip)) - 500_000)); if (e != Transition.NONE) preview.play() }
+                                        if (clip.enter != Transition.NONE) Slide("Length", clip.enterTime / 1e6f, .2f..3f, seconds(clip.enterTime), m::settle) { v -> set("enterTime") { it.copy(enterTime = (v * 10).roundToInt() * 100_000L) } }
+                                    }
+                                }
+                                Panel.MOTION -> Chips(Motion.entries, clip.motion, { it.label }) { v -> set(null) { it.copy(motion = v) } }
+                                Panel.LENGTH -> LengthPanel(clip, m)
                                 else -> {}
                             }
                             Tools {
+                                if (still) Open(Panel.LENGTH, "Duration", R.drawable.ic_time)
                                 Tool("Split", painterResource(R.drawable.ic_cut)) { preview.pause(); m.split() }
-                                Tool("Delete", rememberVectorPainter(Icons.Filled.Delete)) { m.change { it.remove(clip.id) } }
-                                Tool("Speed", painterResource(R.drawable.ic_speed), panel == Panel.SPEED) { toggle(Panel.SPEED) }
-                                Tool("Volume", painterResource(R.drawable.ic_volume), panel == Panel.VOLUME) { toggle(Panel.VOLUME) }
+                                Tool("Delete", bin) { m.change { it.remove(clip.id) } }
+                                if (!still) Tool("Freeze", painterResource(R.drawable.ic_freeze)) { preview.pause(); m.freeze() }
+                                if (!still) Open(Panel.SPEED, "Speed", R.drawable.ic_speed)
+                                if (!still) Open(Panel.VOLUME, "Volume", R.drawable.ic_volume)
+                                Open(Panel.TRANSITION, "Transition", R.drawable.ic_transition)
+                                Open(Panel.FILTER, "Filters", R.drawable.ic_filter)
+                                Open(Panel.COLORS, "Colours", R.drawable.ic_colors)
                                 Tool("Crop, turn", painterResource(R.drawable.ic_crop)) { preview.pause(); act.crop() }
-                                Tool("Aspect ratio", painterResource(R.drawable.ic_frame), panel == Panel.FRAME) { toggle(Panel.FRAME) }
-                                Tool("Colours", painterResource(R.drawable.ic_colors), panel == Panel.COLORS) { toggle(Panel.COLORS) }
-                                Tool("Copy", painterResource(R.drawable.ic_copy)) { m.change { it.duplicate(clip.id) } }
+                                Open(Panel.MOTION, "Movement", R.drawable.ic_motion)
+                                Open(Panel.FRAME, "Aspect ratio", R.drawable.ic_frame)
+                                Tool("Copy", painterResource(R.drawable.ic_copy)) { m.duplicate(clip.id) }
                                 Tool("Earlier", rememberVectorPainter(Icons.AutoMirrored.Filled.KeyboardArrowLeft), enabled = p.clips.first() != clip) { m.change { it.move(clip.id, -1) }; seek(m.project!!.startOf(m.project!!.clips.indexOfFirst { it.id == clip.id })) }
                                 Tool("Later", rememberVectorPainter(Icons.AutoMirrored.Filled.KeyboardArrowRight), enabled = p.clips.last() != clip) { m.change { it.move(clip.id, 1) }; seek(m.project!!.startOf(m.project!!.clips.indexOfFirst { it.id == clip.id })) }
                             }
                         }
-                        caption != null -> CaptionPanel(caption, m, typing)
-                        music != null -> MusicPanel(music, m)
-                        else -> Tools {
-                            Tool("Split", painterResource(R.drawable.ic_cut), enabled = plan != null) { preview.pause(); m.split() }
-                            Tool("Text", painterResource(R.drawable.ic_text), enabled = plan != null) { preview.pause(); m.addCaption() }
-                            Tool("Aspect ratio", painterResource(R.drawable.ic_frame), panel == Panel.FRAME, enabled = plan != null) { toggle(Panel.FRAME) }
-                            Tool("Music", painterResource(R.drawable.ic_music), enabled = plan != null) { if (p.music != null) m.selected = EditorModel.MUSIC else act.pickMusic() }
+                        caption != null -> CaptionPanel(caption, m, typing, ::show)
+                        overlay != null -> {
+                            fun set(key: String?, change: (Overlay) -> Overlay) = m.change(key?.let { it + overlay.id }) { it.editOverlay(overlay.id, change) }
+                            when (panel) {
+                                Panel.OPACITY -> Percent("Opacity", overlay.opacity, m::settle) { v -> set("opacity") { it.copy(opacity = v.coerceAtLeast(.05f)) } }
+                                Panel.SHAPE -> Chips(Mask.entries, overlay.mask, { it.label }) { v -> set(null) { it.copy(mask = v) } }
+                                Panel.VOLUME -> Percent("Volume", overlay.volume, m::settle) { v -> set("volume") { it.copy(volume = v) } }
+                                Panel.ANIMATION -> Animations(Anim.entries.filter { !it.forTexts }, overlay.enter, overlay.leave, { v -> set(null) { it.copy(enter = v) }; show(overlay.start) }, { v -> set(null) { it.copy(leave = v) }; show(overlay.end - 1_200_000) })
+                                else -> {}
+                            }
+                            Tools {
+                                Tool("Done", rememberVectorPainter(Icons.Filled.Check)) { m.settle(); m.selected = null }
+                                Tool("Delete", bin) { m.change { it.remove(overlay.id) } }
+                                Open(Panel.ANIMATION, "Animation", R.drawable.ic_motion)
+                                Open(Panel.OPACITY, "Opacity", R.drawable.ic_fade)
+                                Open(Panel.SHAPE, "Shape", R.drawable.ic_shape)
+                                Tool("Crop, turn", painterResource(R.drawable.ic_crop)) { preview.pause(); act.crop() }
+                                if (Probe.facts(overlay.uri)?.sound != null) Open(Panel.VOLUME, "Volume", R.drawable.ic_volume)
+                                Tool("Fill", painterResource(R.drawable.ic_frame)) { m.change { fillWith(it, overlay) } }
+                                Tool("Copy", painterResource(R.drawable.ic_copy)) { m.duplicate(overlay.id) }
+                                Tool("To the front", painterResource(R.drawable.ic_layer_up), enabled = p.overlays.last() != overlay) { m.change { it.raise(overlay.id, true) } }
+                                Tool("To the back", painterResource(R.drawable.ic_layer_down), enabled = p.overlays.first() != overlay) { m.change { it.raise(overlay.id, false) } }
+                            }
+                        }
+                        sound != null -> SoundPanel(sound, p, m)
+                        else -> {
+                            if (panel == Panel.STICKERS) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
+                                STICKERS.forEach { e -> Text(e, Modifier.clip(CircleShape).clickable { preview.pause(); m.addCaption(e) }.padding(8.dp), fontSize = 30.sp) }
+                            }
+                            if (m.recording != null) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("Recording your voice, ${seconds(m.time - m.recording!!)}", Modifier.weight(1f))
+                                Button(m::stopVoice) { Icon(painterResource(R.drawable.ic_stop), null, Modifier.size(18.dp)); Text("Stop") }
+                            } else Tools {
+                                Tool("Split", painterResource(R.drawable.ic_cut), enabled = plan != null) { preview.pause(); m.split() }
+                                Tool("Text", painterResource(R.drawable.ic_text), enabled = plan != null) { preview.pause(); m.addCaption() }
+                                Tool("Overlay", painterResource(R.drawable.ic_overlay), enabled = plan != null) { preview.pause(); act.pickOverlay() }
+                                Tool("Freeze", painterResource(R.drawable.ic_freeze), enabled = plan != null) { preview.pause(); m.freeze() }
+                                Tool("Stickers", painterResource(R.drawable.ic_sticker), panel == Panel.STICKERS, enabled = plan != null) { toggle(Panel.STICKERS) }
+                                Tool("Music", painterResource(R.drawable.ic_music), enabled = plan != null) { act.pickMusic() }
+                                Tool("Voice", painterResource(R.drawable.ic_mic), enabled = plan != null) { preview.pause(); act.record() }
+                                Tool("Aspect ratio", painterResource(R.drawable.ic_frame), panel == Panel.FRAME, enabled = plan != null) { toggle(Panel.FRAME) }
+                            }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+private val STICKERS = ("😀 😂 😍 😎 🥳 😱 😭 😡 🤔 🤯 😴 👀 👍 👎 👏 🙏 💪 👉 👈 👆 👇 ✌️ ❤️ 💔 💯 🔥 ✨ ⭐ ⚡ 💥 🎉 🎁 🏆 🥇 👑 💰 🎵 🎮 ⚽ 🏀 🚀 ✈️ 🚗 " +
+    "🏠 🌍 🌈 ☀️ ❄️ 🌊 🌸 🌲 🐶 🐱 🦊 🐼 🦄 🍕 🍔 🍦 ☕ 🎂 ✅ ❌ ❗ ❓ ➡️ ⬅️ ⬆️ ⬇️ 🔴 🟢 🔵 💬 📍 📷 🎬").split(" ")
+
+/** Makes an overlay so large that it covers the whole picture. */
+private fun fillWith(p: Project, o: Overlay): Project {
+    val v = Probe.facts(o.uri)?.video ?: return p
+    val (w, h) = canvas(p, Probe::facts)
+    val (sw, sh) = shownSize(o, v)
+    return p.editOverlay(o.id) { it.copy(x = .5f, y = .5f, angle = 0f, size = max(1f, h * sw / (sh * w.toFloat())).coerceIn(OVERLAYS)) }
+}
+
+@Composable
+private fun Hint(text: String) = Text(text, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+@Composable
+private fun <T> Chips(all: List<T>, chosen: T, label: (T) -> String, choose: (T) -> Unit) = Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    all.forEach { v -> FilterChip(v == chosen, { choose(v) }, { Text(label(v)) }) }
+}
+
+/** From 0 to 100 %, in steps of 5. */
+@Composable
+private fun Percent(title: String, value: Float, done: () -> Unit, change: (Float) -> Unit) = Slide(title, value, 0f..1f, "${(value * 100).roundToInt()} %", done) { change((it * 20).roundToInt() / 20f) }
+
+@Composable
+private fun FadeSlides(fadeIn: Long, fadeOut: Long, length: Long, done: () -> Unit, setIn: (Long) -> Unit, setOut: (Long) -> Unit) {
+    val most = min(10f, length / 1e6f).coerceAtLeast(.1f)
+    fun step(v: Float) = (v * 10).roundToInt() * 100_000L
+    Slide("Fade in", (fadeIn / 1e6f).coerceIn(0f, most), 0f..most, seconds(fadeIn), done) { setIn(step(it)) }
+    Slide("Fade out", (fadeOut / 1e6f).coerceIn(0f, most), 0f..most, seconds(fadeOut), done) { setOut(step(it)) }
+}
+
+@Composable
+private fun Animations(all: List<Anim>, enter: Anim, leave: Anim, setEnter: (Anim) -> Unit, setLeave: (Anim) -> Unit) = Column {
+    Hint("Appear")
+    Chips(all, enter, { it.label }, setEnter)
+    Hint("Disappear")
+    Chips(all.filter { it != Anim.TYPE }, leave, { it.label }, setLeave)
+}
+
+/** How long a picture or a frozen moment is shown. */
+@Composable
+private fun LengthPanel(clip: Clip, m: EditorModel) = Column {
+    val length = clip.end - clip.start
+    // Even steps feel even for short and long times.
+    Slide("Shown for", ln(length / 1e6f).coerceIn(ln(.1f), ln(600f)), ln(.1f)..ln(600f), seconds(length), m::settle) { v ->
+        val s = exp(v)
+        m.show(clip.id, if (s < 10) (s * 10).roundToInt() * 100_000L else s.roundToInt() * 1_000_000L)
+    }
+    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        AssistChip({ m.settle(); m.show(clip.id, length - 100_000) }, { Text("−0.1 s") })
+        AssistChip({ m.settle(); m.show(clip.id, length + 100_000) }, { Text("+0.1 s") })
+        listOf(1, 2, 3, 5, 10, 30, 60).forEach { s -> FilterChip(length == s * 1_000_000L, { m.settle(); m.show(clip.id, s * 1_000_000L) }, { Text("$s s") }) }
     }
 }
 
@@ -303,7 +462,9 @@ private fun ColorPanel(clip: Clip, m: EditorModel) {
         Slide("Brightness", t.brightness, -1f..1f, label(t.brightness), m::settle) { set(t.copy(brightness = step(it))) }
         Slide("Contrast", t.contrast, -1f..1f, label(t.contrast), m::settle) { set(t.copy(contrast = step(it))) }
         Slide("Saturation", t.saturation, -1f..1f, label(t.saturation), m::settle) { set(t.copy(saturation = step(it))) }
-        if (!t.isNeutral) TextButton({ m.settle(); set(Tone()) }, Modifier.padding(horizontal = 8.dp)) { Text("Reset colours") }
+        Slide("Warmth", t.warmth, -1f..1f, label(t.warmth), m::settle) { set(t.copy(warmth = step(it))) }
+        Percent("Dark corners", clip.vignette, m::settle) { v -> m.change("vignette${clip.id}") { it.edit(clip.id) { c -> c.copy(vignette = v) } } }
+        if (!t.isNeutral || clip.vignette > 0f) TextButton({ m.settle(); m.change { it.edit(clip.id) { c -> c.copy(tone = Tone(), vignette = 0f) } } }, Modifier.padding(horizontal = 8.dp)) { Text("Reset colours") }
     }
 }
 
@@ -328,12 +489,14 @@ private fun FramePanel(p: Project, m: EditorModel) {
             FilterChip(f.fill, { set(f.copy(fill = true)) }, { Text("Fill, cut off edges") })
         }
         val (w, h) = canvas(p, Probe::facts)
+        val beside = f?.fill != true && p.clips.any { c -> Probe.facts(c.uri)?.video?.let { v -> shownSize(c, v).let { (cw, ch) -> abs(cw * h - ch * w) > 2 * max(w, h) } } == true }
+        if (beside) { Hint("Next to the clips"); Chips(Bars.entries, p.bars, { it.label }) { v -> m.settle(); m.change { it.copy(bars = v) } } }
         Text("Video size: $w × $h", Modifier.padding(horizontal = 16.dp), style = hint, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable
-private fun CaptionPanel(c: Caption, m: EditorModel, typing: Boolean) {
+private fun CaptionPanel(c: Caption, m: EditorModel, typing: Boolean, show: (Long) -> Unit) {
     val focus = LocalFocusManager.current
     fun set(key: String?, change: (Caption) -> Caption) = m.change(key?.let { it + c.id }) { it.editCaption(c.id, change) }
     Column {
@@ -344,7 +507,11 @@ private fun CaptionPanel(c: Caption, m: EditorModel, typing: Boolean) {
             return@Column
         }
         var mixing by remember(c.id) { mutableStateOf(false) }
-        if (mixing) ColorMixer(c.color, m::settle) { v -> set("color") { it.copy(color = v) } }
+        var moving by remember(c.id) { mutableStateOf(false) }
+        if (moving) {
+            Animations(Anim.entries, c.enter, c.leave, { v -> set(null) { it.copy(enter = v) }; show(c.start) }, { v -> set(null) { it.copy(leave = v) }; show(c.end - 1_200_000) })
+            Percent("Opacity", c.opacity, m::settle) { v -> set("opacity") { it.copy(opacity = v.coerceAtLeast(.05f)) } }
+        } else if (mixing) ColorMixer(c.color, m::settle) { v -> set("color") { it.copy(color = v) } }
         else {
             FontPicker(c) { l -> set(null) { it.copy(font = l) } }
             // Even steps on the slider feel even when the letters grow by factors.
@@ -352,7 +519,7 @@ private fun CaptionPanel(c: Caption, m: EditorModel, typing: Boolean) {
             val high = ln(LETTERS.endInclusive)
             Slide("Text size", ln(c.size), low..high, "${(c.size * 100).roundToInt()}", m::settle) { v -> set("size") { it.copy(size = exp(v).coerceIn(LETTERS)) } }
         }
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (!moving) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Swatch("Mix your own colour", Brush.sweepGradient(RAINBOW), mixing) { m.settle(); mixing = !mixing }
             TEXT_COLORS.forEach { (name, argb) ->
                 val color = Color(argb)
@@ -361,10 +528,13 @@ private fun CaptionPanel(c: Caption, m: EditorModel, typing: Boolean) {
         }
         Row(Modifier.padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(moving, { m.settle(); moving = !moving }, { Text("Animation") })
                 FilterChip(c.bold && c.font.hasBold, { set(null) { it.copy(bold = !it.bold) } }, { Text("Bold", fontWeight = FontWeight.Bold) }, enabled = c.font.hasBold)
                 FilterChip(c.italic, { set(null) { it.copy(italic = !it.italic) } }, { Text("Italic", fontStyle = FontStyle.Italic) })
                 FilterChip(c.box, { set(null) { it.copy(box = !it.box) } }, { Text("Background") })
+                FilterChip(c.outline, { set(null) { it.copy(outline = !it.outline) } }, { Text("Outline") })
             }
+            IconButton({ m.duplicate(c.id) }) { Icon(painterResource(R.drawable.ic_copy), "Copy text") }
             IconButton({ m.change { it.remove(c.id) } }) { Icon(Icons.Filled.Delete, "Delete text") }
             TextButton({ m.settle(); m.selected = null }) { Text("Done") }
         }
@@ -441,16 +611,17 @@ private fun ColorSlide(title: String, value: Float, range: ClosedFloatingPointRa
     }
 
 @Composable
-private fun MusicPanel(music: Music, m: EditorModel) {
-    fun set(key: String?, change: (Music) -> Music) = m.change(key) { it.copy(music = it.music?.let(change)) }
+private fun SoundPanel(s: Music, p: Project, m: EditorModel) {
+    fun set(key: String?, change: (Music) -> Music) = m.change(key?.let { it + s.id }) { it.editSound(s.id, change) }
     Column {
-        Slide("Music volume", music.volume, 0f..1f, "${(music.volume * 100).roundToInt()} %", m::settle) { v -> set("music") { it.copy(volume = (v * 20).roundToInt() / 20f) } }
-        val latest = (music.length - 1_000_000).coerceAtLeast(0)
-        if (latest > 0) Slide("Start the music at", music.from.toFloat(), 0f..latest.toFloat(), clock(music.from), m::settle) { v -> set("from") { it.copy(from = v.toLong() / 100_000 * 100_000) } }
+        Percent("Volume", s.volume, m::settle) { v -> set("volume") { it.copy(volume = v) } }
+        FadeSlides(s.fadeIn, s.fadeOut, s.stops(p.length) - s.start, m::settle, { v -> set("fadeIn") { it.copy(fadeIn = v) } }, { v -> set("fadeOut") { it.copy(fadeOut = v) } })
+        val latest = (s.length - 1_000_000).coerceAtLeast(0)
+        if (latest > 0) Slide("Skip the beginning", s.from.toFloat(), 0f..latest.toFloat(), clock(s.from), m::settle) { v -> set("from") { it.copy(from = v.toLong() / 100_000 * 100_000) } }
         Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            FilterChip(music.loop, { set(null) { it.copy(loop = !it.loop) } }, { Text("Repeat") }, Modifier.padding(start = 8.dp))
+            FilterChip(s.loop, { set(null) { it.copy(loop = !it.loop) } }, { Text("Repeat") }, Modifier.padding(start = 8.dp))
             Spacer(Modifier.weight(1f))
-            TextButton({ m.change { it.copy(music = null) } }) { Text("Remove") }
+            TextButton({ m.change { it.remove(s.id) } }) { Text("Remove") }
             TextButton({ m.settle(); m.selected = null }) { Text("Done") }
         }
     }

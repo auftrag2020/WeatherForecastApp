@@ -20,6 +20,7 @@ val Exact = Color(0xff2fd0ac)
 val Encoded = Color(0xffffb95c)
 val CaptionColor = Color(0xff8f7bff)
 val MusicColor = Color(0xff4aa8ff)
+val OverlayColor = Color(0xffff8a5c)
 
 private val colors = darkColorScheme(
     primary = Exact, onPrimary = Color(0xff00281f), primaryContainer = Color(0xff16463b), onPrimaryContainer = Color(0xffd5f5ec),

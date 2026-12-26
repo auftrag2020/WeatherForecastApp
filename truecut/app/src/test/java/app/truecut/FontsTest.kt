@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import app.truecut.edit.Caption
 import app.truecut.edit.Lettering
+import app.truecut.edit.Pose
 import app.truecut.media.Fonts
 import app.truecut.media.Texts
 import org.junit.Assert.assertEquals
@@ -29,12 +30,12 @@ class FontsTest {
         Lettering.entries.forEachIndexed { i, l ->
             (if (l.hasBold) listOf(false, true) else listOf(false)).forEach { bold ->
                 val b = Bitmap.createBitmap(900, 130, Bitmap.Config.ARGB_8888)
-                texts.draw(Canvas(b), Caption(1, "${l.label} Größe Äü 12!", 0, 1, .5f, .5f, .38f, -1, i % 3 == 0, l, bold), 900f, 130f)
+                texts.draw(Canvas(b), Caption(1, "${l.label} Größe Äü 12!", 0, 1, .5f, .5f, .38f, -1, i % 3 == 0, l, bold), Pose.REST, 900f, 130f)
                 val pixels = IntArray(900 * 130).also { b.getPixels(it, 0, 900, 0, 0, 900, 130) }
                 assertTrue(l.name, pixels.any { it == -1 })
                 // The same text in every font, so that two equal pictures mean a font that didn't load.
                 val same = Bitmap.createBitmap(900, 130, Bitmap.Config.ARGB_8888)
-                texts.draw(Canvas(same), Caption(1, "Hamburg äß", 0, 1, .5f, .5f, .38f, -1, false, l, bold), 900f, 130f)
+                texts.draw(Canvas(same), Caption(1, "Hamburg äß", 0, 1, .5f, .5f, .38f, -1, false, l, bold), Pose.REST, 900f, 130f)
                 val hash = IntArray(900 * 130).also { same.getPixels(it, 0, 900, 0, 0, 900, 130) }.contentHashCode()
                 assertEquals(null, seen.put(hash, "$l $bold"))
                 if (bold || !l.hasBold) all.drawBitmap(b, i % 2 * 900f, i / 2 * 130f, null)

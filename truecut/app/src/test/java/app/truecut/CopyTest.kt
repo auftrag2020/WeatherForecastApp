@@ -8,6 +8,13 @@ import app.truecut.edit.CodecChoice
 import app.truecut.edit.Fidelity
 import app.truecut.edit.Frame
 import app.truecut.edit.Lettering
+import app.truecut.edit.Transition
+import app.truecut.edit.Overlay
+import app.truecut.edit.Motion
+import app.truecut.edit.Mask
+import app.truecut.edit.Filter
+import app.truecut.edit.Bars
+import app.truecut.edit.Anim
 import app.truecut.edit.Music
 import app.truecut.edit.Project
 import app.truecut.edit.Tone
@@ -100,12 +107,23 @@ class CopyTest {
         assertTrue(File(app.filesDir, "repaired").list()!!.isEmpty())
     }
 
+    @Test fun projectsFromOlderVersionsStillOpen() {
+        val old = """{"id":1,"name":"x","changed":2,"clips":[{"id":1,"uri":"a","start":0,"end":5000000,"speed":1,"volume":1,"turns":0,"mirror":false,"crop":[0,0,1,1],"tone":[0.5,0,0]}],
+            "captions":[{"id":2,"text":"t","start":0,"end":9,"x":0.5,"y":0.5,"size":0.1,"color":-1,"box":true}],
+            "music":{"uri":"m","name":"song","length":9000000,"volume":0.5,"from":1000000,"loop":true}}"""
+        val p = projectFromJson(old)
+        assertEquals(Clip(1, "a", 0, 5_000_000, tone = Tone(.5f)), p.clips[0])
+        assertEquals(Caption(2, "t", 0, 9, .5f, .5f, .1f), p.captions[0])
+        assertEquals(listOf(Music("m", "song", 9_000_000, .5f, 1_000_000, true, 3)), p.sounds)
+    }
+
     @Test fun projectsSurviveSaving() {
         val folder = File(app.filesDir, "p")
         val p = Project(
-            7, "Ünïcode \"x\"", 5, listOf(Clip(1, "content://a", 1, 2_000_000, .25f, .5f, 3, true, Area(.1f, .2f, .3f, .4f), Tone(.1f, -.2f, .3f))),
-            listOf(Caption(2, "a\nb", 3, 4, .1f, .2f, .3f, 5, false, Lettering.LOBSTER, false, true)), Music("content://m", "m", 9, .7f, 2, false),
-            Frame(9, 16, true),
+            7, "Ünïcode \"x\"", 5, listOf(Clip(1, "content://a", 1, 2_000_000, .25f, .5f, 3, true, Area(.1f, .2f, .3f, .4f), Tone(.1f, -.2f, .3f, .4f), Filter.CINEMA, .7f, .2f, Motion.UP, Transition.CIRCLE, 900_000, 5, 6)),
+            listOf(Caption(2, "a\nb", 3, 4, .1f, .2f, .3f, 5, false, Lettering.LOBSTER, false, true, 12f, .5f, true, Anim.POP, Anim.LEFT)),
+            listOf(Music("content://m", "m", 9, .7f, 2, false, 3, 10, 20, 1, 2)), Frame(9, 16, true),
+            listOf(Overlay(4, "content://o", 1, 2, 3, .1f, .2f, .3f, 45f, .6f, 2, true, Area(.1f, .2f, .3f, .4f), Mask.ROUND, .7f, Anim.SPIN, Anim.FADE)), Bars.BLUR,
         )
         assertEquals(p, projectFromJson(p.toJson()))
         ProjectStore(folder).save(p)

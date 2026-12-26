@@ -21,14 +21,19 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -39,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -58,14 +64,14 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import app.truecut.Edge
-import app.truecut.EditorModel
 import app.truecut.Thumbs
 import app.truecut.clock
-import app.truecut.edit.Caption
 import app.truecut.edit.Clip
 import app.truecut.edit.Project
 import app.truecut.edit.SHORTEST
+import app.truecut.edit.Transition
 import app.truecut.edit.VideoFacts
+import app.truecut.edit.rows
 import kotlin.math.ceil
 import kotlin.math.log2
 import kotlin.math.max
@@ -81,8 +87,35 @@ interface TimelineActions {
     /** While an edge is dragged: shows the picture there. */
     fun peek(id: Long, sourceTime: Long)
     fun trim(id: Long, edge: Edge, to: Long)
-    fun captionTimes(id: Long, start: Long, end: Long)
+    /** A text, overlay or sound got new times. [moved] when both changed together. */
+    fun times(id: Long, start: Long, end: Long, moved: Boolean)
+    /** The place between a clip and the one before it was tapped. */
+    fun transition(id: Long)
 }
+
+/** Something that lies next to the clips. */
+private class Item(val id: Long, val start: Long, val end: Long, val name: String, val kind: String, val color: Color, val row: Int)
+
+/** Overlays on top, then texts, then sounds. What happens at the same time gets rows of its own. */
+private fun items(p: Project, overlayName: (String) -> String): List<Item> {
+    val total = p.length
+    var above = 0
+    fun <T> group(things: List<T>, color: Color, kind: String, id: (T) -> Long, name: (T) -> String, start: (T) -> Long, end: (T) -> Long): List<Item> {
+        // After the video was shortened something can reach past its end. It keeps its times in case the video gets longer again.
+        val seen = things.filter { start(it) < total }
+        val rows = rows(seen.map { Triple(id(it), start(it), min(end(it), total)) })
+        return seen.map { Item(id(it), start(it), min(end(it), total), name(it), kind, color, above + rows.getValue(id(it))) }.also { above += (rows.values.maxOrNull() ?: -1) + 1 }
+    }
+    return group(p.overlays, OverlayColor, "overlay", { it.id }, { overlayName(it.uri) }, { it.start }, { it.end }) +
+        group(p.captions, CaptionColor, "text", { it.id }, { it.text.replace('\n', ' ') }, { it.start }, { it.end }) +
+        group(p.sounds, MusicColor, "sound", { it.id }, { it.name }, { it.start }, { it.stops(total) })
+}
+
+private val CLIPS = 92.dp
+private val ROW = 28.dp
+
+/** Three rows are seen, for more it can be scrolled. */
+fun timelineHeight(p: Project): Dp = CLIPS + ROW * min(3.3f, ((items(p) { "" }.maxOfOrNull { it.row } ?: -1) + 1).toFloat())
 
 private val HANDLE = 22.dp
 
@@ -148,14 +181,23 @@ fun Timeline(p: Project, time: Long, selected: Long?, facts: (String) -> VideoFa
                 val wide = (c.length * px).roundToInt()
                 if (from < width && from + wide > 0) ClipBlock(c, i + 1, from, wide, width, px, selected == c.id, facts(c.uri), length(c.uri), showCopyPoints, { edge, by -> dragged = Triple(i, edge, by) }, act)
             }
-            p.captions.forEach { c ->
-                val lane = 92.dp
-                // After the video was shortened a text can reach past its end. It keeps its times in case the video gets longer again.
-                if (c.start < p.length) Bar(x(c.start), ((min(c.end, p.length) - c.start) * px).roundToInt(), width, lane, CaptionColor, c.text.replace('\n', ' '), selected == c.id, { act.select(c.id) }, px, c, p.length, act)
+            // The places where two clips meet.
+            for (i in 1 until p.clips.size) {
+                val at = x(p.startOf(i)) + (dragged?.takeIf { (n, edge) -> if (edge == Edge.START) i <= n else i > n }?.third ?: 0f).roundToInt()
+                val c = p.clips[i]
+                // The edges of a selected clip are there to be dragged.
+                if (at in -60..width + 60 && dragged == null && c.id != selected && p.clips[i - 1].id != selected) Box(
+                    Modifier.offset { IntOffset(at - 13.dp.roundToPx(), 41.dp.roundToPx()) }.size(26.dp).clip(CircleShape).clickable { act.transition(c.id) }.semantics { contentDescription = "Transition to clip ${i + 1}" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val on = c.enter != Transition.NONE
+                    Box(Modifier.size(20.dp).rotate(45f).background(if (on) Encoded else Color(0xffe6efec), RoundedCornerShape(5.dp)).border(1.5.dp, Color(0xff00281f), RoundedCornerShape(5.dp)))
+                }
             }
-            p.music?.let { m ->
-                val end = if (m.loop) p.length else min(p.length, m.length - m.from)
-                Bar(x(0), (end * px).roundToInt(), width, 120.dp, MusicColor, m.name, selected == EditorModel.MUSIC, { act.select(EditorModel.MUSIC) })
+            val items = items(p) { if (facts(it)?.still == true) "Picture" else "Video" }
+            Box(Modifier.padding(top = CLIPS).fillMaxSize().clipToBounds().verticalScroll(rememberScrollState())) {
+                Box(Modifier.fillMaxWidth().height(ROW * ((items.maxOfOrNull { it.row } ?: -1) + 1)))
+                items.forEach { key(it.id) { Bar(it, x(it.start), width, px, selected == it.id, p.length, act) } }
             }
         }
         Box(Modifier.align(Alignment.TopCenter).fillMaxHeight().width(2.dp).background(Color.White))
@@ -209,7 +251,7 @@ private fun ClipBlock(
             Strip(c.copy(start = first, end = max(first + 1, last)), x, w, screen, px, video)
             if (showCopyPoints && video != null) CopyPoints(video.keyframes, first, last, x, w, screen, px / c.speed)
             if (w > 160) Text(
-                listOfNotNull(clock(c.toTimeline(end - start)), if (c.speed != 1f) "${speedLabel(c.speed)}" else null, if (c.volume == 0f) "muted" else null).joinToString("  "),
+                listOfNotNull(clock(c.toTimeline(end - start)), if (video?.still == true) "picture" else null, if (c.speed != 1f) speedLabel(c.speed) else null, if (c.volume == 0f) "muted" else null).joinToString("  "),
                 Modifier.align(Alignment.BottomStart).padding(start = if (selected) HANDLE + 4.dp else 4.dp, bottom = 3.dp).background(Color(0xa6000000), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp),
                 Color.White, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false,
             )
@@ -300,30 +342,32 @@ private fun CopyPoints(keyframes: LongArray, start: Long, end: Long, x: Int, w: 
 }
 
 @Composable
-private fun Bar(
-    x: Int, wide: Int, screen: Int, top: Dp, color: Color, text: String, selected: Boolean, select: () -> Unit, px: Float = 0f, caption: Caption? = null, length: Long = 0, act: TimelineActions? = null,
-) {
-    var left by remember(caption) { mutableFloatStateOf(0f) }
-    var right by remember(caption) { mutableFloatStateOf(0f) }
+private fun Bar(it: Item, x: Int, screen: Int, px: Float, selected: Boolean, length: Long, act: TimelineActions) {
+    // How far the edges have been dragged, in pixels. When the whole bar is moved, both.
+    var left by remember(it.start, it.end) { mutableFloatStateOf(0f) }
+    var right by remember(it.start, it.end) { mutableFloatStateOf(0f) }
+    val wide = ((it.end - it.start) * px).roundToInt()
     val shift = left.roundToInt()
     val w = max(8, wide - shift + right.roundToInt())
     val (before, after) = hidden(x + shift, w, screen)
-    if (x + shift < screen && x + shift + w > 0) Box(Modifier.place(x + shift + before, w - before - after, top, 24.dp).padding(horizontal = .5.dp)) {
+    if (x + shift >= screen || x + shift + w <= 0) return
+    fun save(moved: Boolean) {
+        if (left != 0f || right != 0f) act.times(it.id, (it.start + left / px).roundToLong(), (it.end + right / px).roundToLong(), moved)
+        left = 0f
+        right = 0f
+    }
+    Box(Modifier.place(x + shift + before, w - before - after, ROW * it.row, 24.dp).padding(horizontal = .5.dp)) {
         Box(
-            Modifier.fillMaxSize().background(color.copy(alpha = if (selected) .85f else .45f), RoundedCornerShape(6.dp)).clip(RoundedCornerShape(6.dp)).clickable(onClick = select),
+            Modifier.fillMaxSize().background(it.color.copy(alpha = if (selected) .85f else .45f), RoundedCornerShape(6.dp)).clip(RoundedCornerShape(6.dp)).clickable { act.select(it.id) }
+                .then(if (!selected) Modifier else Modifier.draggable(rememberDraggableState { by -> val d = by.coerceIn(-it.start * px - left, max(0f, (length - SHORTEST - it.start) * px - left)); left += d; right += d }, Orientation.Horizontal, onDragStopped = { save(true) })),
             contentAlignment = Alignment.CenterStart,
         ) {
-            Text(text, Modifier.padding(horizontal = if (selected && caption != null) HANDLE + 4.dp else 6.dp), Color.White, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(it.name, Modifier.padding(horizontal = if (selected) HANDLE + 4.dp else 6.dp), Color.White, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (selected && caption != null && act != null) {
+        if (selected) {
             val shortest = SHORTEST * px
-            fun save() {
-                if (left != 0f || right != 0f) act.captionTimes(caption.id, (caption.start + left / px).roundToLong(), (caption.end + right / px).roundToLong())
-                left = 0f
-                right = 0f
-            }
-            Handle("Start of text", Modifier.align(Alignment.CenterStart), { left = (left + it).coerceIn(-caption.start * px, max(-caption.start * px, wide - shortest)) }, ::save)
-            Handle("End of text", Modifier.align(Alignment.CenterEnd), { right = (right + it).coerceIn(min(0f, shortest - wide), max(0f, (length - caption.end) * px)) }, ::save)
+            Handle("Start of ${it.kind}", Modifier.align(Alignment.CenterStart), { by -> left = (left + by).coerceIn(-it.start * px, max(-it.start * px, wide - shortest)) }, { save(false) })
+            Handle("End of ${it.kind}", Modifier.align(Alignment.CenterEnd), { by -> right = (right + by).coerceIn(min(0f, shortest - wide), max(0f, (length - it.end) * px)) }, { save(false) })
         }
     }
 }

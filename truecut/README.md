@@ -4,12 +4,22 @@
 
 Edits videos on an Android phone (Android 10 or newer) without lowering their resolution, frame rate or quality.
 
+## What it can do
+
+- **Clips:** cut, trim, join, reorder, copy, crop, turn, mirror, slow down and speed up videos. Pictures can be clips too, shown for any length.
+- **Freeze frame:** holds the picture at the playhead for as long as you like.
+- **Overlays:** pictures and videos on top of the video, which can be moved, resized, turned, cropped, cut into a circle or rounded, made transparent and animated.
+- **Text and stickers:** 38 fonts, any colour, outline, background, animations such as a typewriter, and emoji as stickers.
+- **Looks:** filters, brightness, contrast, saturation, warmth, dark corners, slow zooms and pans, and nine transitions.
+- **Shape:** common aspect ratios, with black, coloured or blurred bars, or filled.
+- **Sound:** any number of songs, sounds from other videos and voice recordings, each with its own time, volume and fading.
+
 ## How the quality is kept
 
 - **Exact copy:** cutting, joining, reordering, turning by 90 degrees and slowing down don't touch the picture data. It is
   copied bit for bit into the new file, so nothing is lost. This works for clips that were recorded with the same settings.
-- **Re-encoding only when it can't be avoided:** text, colours, cropping, mirroring, faster speed, another
-  aspect ratio, or joining clips of different formats. Then the video keeps its resolution, frame rate, HDR and codec, and gets 1.5 times the original bitrate
+- **Re-encoding only when it can't be avoided:** pictures, freeze frames, overlays, text, colours, transitions, cropping, mirroring, faster speed,
+  another aspect ratio, or joining clips of different formats. Then the video keeps its resolution, frame rate, HDR and codec, and gets 1.5 times the original bitrate
   (adjustable). A badge in the editor always shows which of the two applies, and the export screen says why.
 - **Sound is decided separately:** music or a new volume only re-encode the sound, and the picture is still copied.
 - **Aspect ratio:** the clips can be shown whole, with black bars, or fill the new shape and lose their edges. Neither scales the
@@ -23,9 +33,10 @@ Edits videos on an Android phone (Android 10 or newer) without lowering their re
   within 0.3 seconds. Otherwise it cuts exactly where you want, which re-encodes, and offers the closest copy point instead.
 - Videos with B-frames (rare for phone recordings) can lose the last two or three pictures of a clip in an exact copy.
 - If the phone's encoder can't manage the original size, the app tries the other codec before anything smaller, and says so.
-- HDR clips joined with normal ones become normal ones, because one video can't be both.
+- HDR clips become normal ones next to normal clips and pictures, and with video overlays, coloured bars or transitions that show the previous clip.
+- Transitions hold the last picture of the previous clip while they run. No clip gets shorter by them.
 - Files without an index (live recordings, streams) are first put into a proper MP4 inside the app, without encoding.
-- The app has no internet access. Original videos are never changed. Exports are saved in `Movies/TrueCut`.
+- The app has no internet access, and only asks for the microphone when you record a voice. Original videos are never changed. Pictures are copied into the app, so a project still works when the original is deleted. Exports are saved in `Movies/TrueCut`.
 
 ## Build
 
@@ -37,6 +48,8 @@ Edits videos on an Android phone (Android 10 or newer) without lowering their re
 - `edit/Project.kt`: clips, texts and music, and how they are changed and saved. `edit/Plan.kt`: decides what is copied and what is encoded.
 - `media/Probe.kt`: reads formats and copy points. `media/Copier.kt`: writes an MP4 from data that is already compressed.
 - `media/Renderer.kt`: encodes with [Media3 Transformer](https://developer.android.com/media/media3/transformer). `media/Exporter.kt` puts it all together.
+- `edit/Layers.kt`: overlays, animations, transitions and filters. `media/Painter.kt` draws them, the same way for preview and export.
+- `media/VideoLayer.kt`: video overlays and blurred bars in the export. `media/Pictures.kt`: the app's copies of pictures.
 - `Player.kt`: preview. `ExportService.kt`: exports in the background. `EditorModel.kt`: the open project, undo and saving.
 - `assets/fonts/`: the fonts for texts, all under the SIL Open Font License or the Apache License, with their licences.
 - `ui/`: Jetpack Compose screens.

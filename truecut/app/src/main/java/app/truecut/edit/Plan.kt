@@ -20,6 +20,8 @@ class VideoFacts(
     val keyframes: LongArray,
     /** The kind of HDR, because two different kinds can't be mixed. */
     val transfer: Int = 0,
+    /** A picture that doesn't move. */
+    val still: Boolean = false,
 ) {
     val shownWidth get() = if (rotation % 180 == 0) width else height
     val shownHeight get() = if (rotation % 180 == 0) height else width
@@ -62,14 +64,23 @@ data class ExportPlan(
 }
 
 /** Size of a clip's picture after turning and cropping, in whole pixel pairs because encoders need even sizes. */
-fun shownSize(c: Clip, v: VideoFacts): Pair<Int, Int> {
+fun shownSize(c: Shot, v: VideoFacts): Pair<Int, Int> {
     val (w, h) = if (c.turns % 2 == 0) v.shownWidth to v.shownHeight else v.shownHeight to v.shownWidth
     return max(16, (w * c.crop.width / 2f).roundToInt() * 2) to max(16, (h * c.crop.height / 2f).roundToInt() * 2)
 }
 
-/** The finished picture is as large as the largest clip, so no clip loses pixels unless the shapes differ. */
-fun canvas(p: Project, facts: (String) -> MediaFacts?): Pair<Int, Int> =
-    p.clips.mapNotNull { c -> facts(c.uri)?.video?.let { framed(shownSize(c, it), p.frame) } }.maxByOrNull { it.first.toLong() * it.second } ?: (1920 to 1080)
+/** The finished picture is as large as the largest video, so no video loses pixels unless the shapes differ. Photos only decide when there is no video. */
+fun canvas(p: Project, facts: (String) -> MediaFacts?): Pair<Int, Int> {
+    val shots = p.clips.mapNotNull { c -> facts(c.uri)?.video?.let { c to it } }
+    val moving = shots.filter { !it.second.still }
+    val sizes = moving.ifEmpty { shots }.map { (c, v) ->
+        val (w, h) = shownSize(c, v)
+        // Photos have far more pixels than videos, and more than phones can encode.
+        val scale = if (v.still) min(1f, min(3840f / max(w, h), 2160f / min(w, h))) else 1f
+        framed(if (scale < 1f) even(w * scale.toDouble()) to even(h * scale.toDouble()) else w to h, p.frame)
+    }
+    return sizes.maxByOrNull { it.first.toLong() * it.second } ?: (1920 to 1080)
+}
 
 /** How large the finished picture has to be so that a clip isn't scaled in it. */
 private fun framed(size: Pair<Int, Int>, frame: Frame?): Pair<Int, Int> {
@@ -97,32 +108,45 @@ fun onKeyframe(c: Clip, v: VideoFacts) = v.keyframes.binarySearch(c.start) >= 0
 fun plan(p: Project, codec: CodecChoice, fidelity: Fidelity, facts: (String) -> MediaFacts?): ExportPlan {
     val media = p.clips.map { facts(it.uri) ?: error("A video of this project can't be found") }
     val videos = media.map { it.video ?: error("A file of this project has no picture") }
-    val first = videos.first()
+    val moving = videos.filter { !it.still }
+    val first = moving.firstOrNull() ?: videos.first()
+    val stills = moving.size < videos.size
+    val pictured = p.overlays.filter { it.start < p.length && it.opacity > 0f }
+    val filmed = pictured.mapNotNull { o -> facts(o.uri)?.video?.takeIf { !it.still } }
 
     val why = LinkedHashSet<String>()
     p.clips.forEachIndexed { i, c ->
         val v = videos[i]
         val which = if (p.clips.size == 1) "" else " of clip ${i + 1}"
+        if (v.still) { why += "Pictures"; return@forEachIndexed }
         if (!v.copies) why += "The format$which can't be copied into an MP4"
         if (!c.crop.isAll) why += "Crop$which"
         if (c.mirror) why += "Mirroring$which"
-        if (!c.tone.isNeutral) why += "Colours$which"
+        if (lookMatrix(c) != null) why += "Colours$which"
+        if (c.vignette > 0f) why += "Dark corners$which"
+        if (c.motion != Motion.NONE) why += "Movement$which"
         if (c.speed > 1f) why += "Faster speed$which"
         if (!onKeyframe(c, v)) why += "The start$which is between two copy points"
     }
-    if (videos.any { it.key != first.key }) why += "The clips have different formats"
-    if (p.clips.indices.any { (videos[it].rotation + p.clips[it].turns * 90) % 360 != (first.rotation + p.clips[0].turns * 90) % 360 }) why += "The clips are turned differently"
+    if (p.clips.indices.any { p.transition(it) != null }) why += "Transitions"
+    if (moving.any { it.key != first.key }) why += "The clips have different formats"
+    if (!stills && p.clips.indices.any { (videos[it].rotation + p.clips[it].turns * 90) % 360 != (first.rotation + p.clips[0].turns * 90) % 360 }) why += "The clips are turned differently"
     if (p.captions.isNotEmpty()) why += "Text"
+    if (pictured.isNotEmpty()) why += "Overlays"
 
     val (w, h) = canvas(p, facts)
     if (p.frame != null && p.clips.indices.any { shownSize(p.clips[it], videos[it]) != w to h }) why += "Aspect ratio"
 
     val whySound = LinkedHashSet<String>()
     val heard = p.clips.indices.map { media[it].sound != null && p.clips[it].volume > 0f }
-    val anySound = heard.any { it } || (p.music != null && p.music.volume > 0f)
+    val music = p.sounds.any { it.volume > 0f && it.start < p.length }
+    val overlaid = pictured.any { it.volume > 0f && facts(it.uri)?.sound != null }
+    val anySound = heard.any { it } || music || overlaid
     if (anySound) {
         val sounds = media.map { it.sound }
-        if (p.music != null && p.music.volume > 0f) whySound += "Music"
+        if (music) whySound += "Music"
+        if (overlaid) whySound += "Overlays"
+        if (p.clips.indices.any { heard[it] && p.clips[it].fadeIn + p.clips[it].fadeOut > 0 }) whySound += "Fading"
         if (p.clips.any { it.volume != 1f && it.volume > 0f }) whySound += "Volume"
         if (p.clips.any { it.speed != 1f }) whySound += "Speed"
         if (heard.any { it } && !heard.all { it }) whySound += "Some clips are silent"
@@ -130,12 +154,16 @@ fun plan(p: Project, codec: CodecChoice, fidelity: Fidelity, facts: (String) -> 
         if (sounds.filterNotNull().distinctBy { it.key }.size > 1) whySound += "The clips have different sound formats"
     }
 
-    val fps = videos.maxOf { it.fps }
-    val hdr = videos.all { it.hdr && it.transfer == first.transfer }
+    val fps = moving.ifEmpty { filmed.ifEmpty { videos } }.maxOf { it.fps }
+    // Pictures from the phone's gallery and most effects have no HDR version.
+    val plain = stills || filmed.isNotEmpty() || p.clips.indices.any { p.transition(it)?.first?.frozen == true } ||
+        p.bars.color.let { it != null && it != Bars.BLACK.color } && p.frame?.fill != true && p.clips.indices.any { shownSize(p.clips[it], videos[it]) != w to h }
+    val hdr = !plain && videos.all { it.hdr && it.transfer == first.transfer }
     val flatten = !hdr && videos.any { it.hdr }
+    if (flatten && plain) why += "HDR becomes normal colours, because of pictures, overlays, transitions or coloured bars"
     // The most demanding clip sets the bitrate. H.264 needs about 1.5 times as much as the newer codecs for the same picture.
-    val needed = videos.maxOf { v -> v.bitrate * (if (v.mime == H264) 1.0 else 1.5) }
-    val same = if (first.mime == H264 && !hdr) H264 else H265
+    val needed = if (moving.isEmpty()) w * h * fps * .15 else moving.maxOf { v -> v.bitrate * (if (v.mime == H264) 1.0 else 1.5) }
+    val same = if ((first.mime == H264 || first.still) && !hdr) H264 else H265
     val mimes = when {
         hdr -> listOf(H265)
         codec == CodecChoice.H264 -> listOf(H264, H265)
@@ -167,7 +195,8 @@ fun colorMatrix(t: Tone, linearHdr: Boolean = false): Array<FloatArray> {
     val gain = if (linearHdr) Math.pow(2.0, (t.brightness * 2 + t.contrast * .5f).toDouble()).toFloat() else if (t.contrast < 0) 1 + t.contrast * .8f else 1 + t.contrast * 1.5f
     val offset = if (linearHdr) 0f else .5f - .5f * gain + t.brightness * .5f
     val weights = if (linearHdr) floatArrayOf(.2627f, .678f, .0593f) else floatArrayOf(.2126f, .7152f, .0722f)
-    return Array(3) { row -> FloatArray(4) { col -> if (col == 3) offset else gain * (weights[col] * (1 - s) + if (row == col) s else 0f) } }
+    val warm = floatArrayOf(1 + .22f * t.warmth, 1 + .03f * t.warmth, 1 - .22f * t.warmth)
+    return Array(3) { row -> FloatArray(4) { col -> warm[row] * if (col == 3) offset else gain * (weights[col] * (1 - s) + if (row == col) s else 0f) } }
 }
 
 /** Where the whole, turned but uncropped picture has to go so that its cropped part fills the box as far as its shape allows, or all of it. */
