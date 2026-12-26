@@ -45,11 +45,30 @@ data class Clip(
 }
 
 /** The fonts for texts. They come with the app, so they look the same on every phone. [file] is empty for the phone's own font. */
-enum class Lettering(val label: String, val file: String, val hasBold: Boolean = false) {
-    STANDARD("Standard", ""), MONTSERRAT("Montserrat", "Montserrat", true), OSWALD("Oswald", "Oswald", true), ANTON("Anton", "Anton"),
-    BEBAS("Bebas Neue", "BebasNeue"), PLAYFAIR("Playfair", "PlayfairDisplay", true), COMIC("Comic Neue", "ComicNeue", true), CAVEAT("Caveat", "Caveat", true),
-    PACIFICO("Pacifico", "Pacifico"), LOBSTER("Lobster", "Lobster"), MONO("Roboto Mono", "RobotoMono", true),
+enum class Lettering(val label: String, val file: String, val look: Look, val hasBold: Boolean = false) {
+    STANDARD("Standard", "", Look.CLEAN, true), POPPINS("Poppins", "Poppins", Look.CLEAN, true), MONTSERRAT("Montserrat", "Montserrat", Look.CLEAN, true),
+    SPARTAN("League Spartan", "LeagueSpartan", Look.CLEAN, true), RUBIK("Rubik", "Rubik", Look.CLEAN, true), OSWALD("Oswald", "Oswald", Look.CLEAN, true),
+    TEKO("Teko", "Teko", Look.CLEAN, true), MONO("Roboto Mono", "RobotoMono", Look.CLEAN, true),
+
+    HEAVY("Montserrat Black", "MontserratBlack", Look.STRONG), ANTON("Anton", "Anton", Look.STRONG), ARCHIVO("Archivo Black", "ArchivoBlack", Look.STRONG),
+    BEBAS("Bebas Neue", "BebasNeue", Look.STRONG), BUNGEE("Bungee", "Bungee", Look.STRONG), RUSSO("Russo One", "RussoOne", Look.STRONG),
+    OPS("Black Ops One", "BlackOpsOne", Look.STRONG),
+
+    LUCKIEST("Luckiest Guy", "LuckiestGuy", Look.FUN), BANGERS("Bangers", "Bangers", Look.FUN), TITAN("Titan One", "TitanOne", Look.FUN),
+    FREDOKA("Fredoka", "Fredoka", Look.FUN, true), RIGHTEOUS("Righteous", "Righteous", Look.FUN), COMIC("Comic Neue", "ComicNeue", Look.FUN, true),
+
+    ABRIL("Abril Fatface", "AbrilFatface", Look.ELEGANT), PLAYFAIR("Playfair", "PlayfairDisplay", Look.ELEGANT, true),
+    DM_SERIF("DM Serif Display", "DMSerifDisplay", Look.ELEGANT), CINZEL("Cinzel", "Cinzel", Look.ELEGANT, true), VIBES("Great Vibes", "GreatVibes", Look.ELEGANT),
+
+    PACIFICO("Pacifico", "Pacifico", Look.HANDWRITTEN), LOBSTER("Lobster", "Lobster", Look.HANDWRITTEN), MARKER("Permanent Marker", "PermanentMarker", Look.HANDWRITTEN),
+    DANCING("Dancing Script", "DancingScript", Look.HANDWRITTEN, true), SATISFY("Satisfy", "Satisfy", Look.HANDWRITTEN), CAVEAT("Caveat", "Caveat", Look.HANDWRITTEN, true),
+
+    PIXEL("Press Start 2P", "PressStart", Look.EFFECT), ORBITRON("Orbitron", "Orbitron", Look.EFFECT, true), GLITCH("Rubik Glitch", "RubikGlitch", Look.EFFECT),
+    NEON("Monoton", "Monoton", Look.EFFECT), HORROR("Creepster", "Creepster", Look.EFFECT), TYPEWRITER("Special Elite", "SpecialElite", Look.EFFECT),
 }
+
+/** The groups in the font picker. */
+enum class Look(val label: String) { STRONG("Strong"), CLEAN("Clean"), FUN("Fun"), ELEGANT("Elegant"), HANDWRITTEN("Handwritten"), EFFECT("Effects") }
 
 /** The smallest and largest letters, see [Caption.size]. */
 val LETTERS = .02f..0.6f

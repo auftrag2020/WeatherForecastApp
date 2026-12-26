@@ -38,5 +38,5 @@ Edits videos on an Android phone (Android 10 or newer) without lowering their re
 - `media/Probe.kt`: reads formats and copy points. `media/Copier.kt`: writes an MP4 from data that is already compressed.
 - `media/Renderer.kt`: encodes with [Media3 Transformer](https://developer.android.com/media/media3/transformer). `media/Exporter.kt` puts it all together.
 - `Player.kt`: preview. `ExportService.kt`: exports in the background. `EditorModel.kt`: the open project, undo and saving.
-- `assets/fonts/`: the fonts for texts, all under the SIL Open Font License, with their licences.
+- `assets/fonts/`: the fonts for texts, all under the SIL Open Font License or the Apache License, with their licences.
 - `ui/`: Jetpack Compose screens.

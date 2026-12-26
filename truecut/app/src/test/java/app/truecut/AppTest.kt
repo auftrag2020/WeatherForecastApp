@@ -16,6 +16,8 @@ import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
 import app.truecut.edit.Area
 import app.truecut.edit.Clip
 import app.truecut.edit.Lettering
@@ -193,9 +195,27 @@ class AppTest {
         compose.onNodeWithText("Text").performClick()
         compose.waitForIdle()
         val id = m.project!!.captions.single().id
+        compose.onNodeWithText("Handwritten").performScrollTo().performClick()
         compose.onNodeWithText("Pacifico").performScrollTo().performClick()
         compose.onNodeWithText("Italic").performScrollTo().performClick()
         assertEquals(Lettering.PACIFICO to true, m.project!!.captions[0].let { it.font to it.italic })
+        compose.onNodeWithText("Bold").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Turquoise").performScrollTo().performClick()
+        assertEquals(0xff17c3b2.toInt(), m.project!!.captions[0].color)
+        shot("text-font")
+        compose.onNodeWithContentDescription("White").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Mix your own colour").performScrollTo().performClick()
+        // From white, the hue alone has to give a visible colour: the middle of the rainbow is cyan.
+        compose.onNodeWithContentDescription("Colour").performTouchInput { click(center) }
+        compose.waitForIdle()
+        val hsv = FloatArray(3).also { android.graphics.Color.colorToHSV(m.project!!.captions[0].color, it) }
+        assertEquals(180f, hsv[0], 10f)
+        assertEquals(1f, hsv[1], .01f)
+        compose.onNodeWithContentDescription("Lightness").performTouchInput { click(center) }
+        compose.waitForIdle()
+        shot("text-color")
+        compose.runOnIdle { m.undo() }
+        compose.onNodeWithContentDescription("Mix your own colour").performClick()
         val before = m.project!!.captions[0].size
         compose.onNodeWithContentDescription("Text size").performTouchInput { swipeRight(centerX, right) }
         compose.waitForIdle()
