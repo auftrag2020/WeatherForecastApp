@@ -25,6 +25,9 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.truecut.edit.Clip
+import app.truecut.edit.OVERLAYS
+import app.truecut.edit.shownSize
 import app.truecut.media.Probe
 import app.truecut.ui.AppTheme
 import app.truecut.ui.CropScreen
@@ -42,9 +45,12 @@ class MainActivity : ComponentActivity(), EditorActions, ExportActions {
 
     private val videos = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { model.add(it) }
     private val otherVideo = registerForActivityResult(PickVisualMedia()) { uri -> replacing?.let { old -> if (uri != null) model.replace(old, uri) } }
+    private val otherSound = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> replacing?.let { old -> if (uri != null) model.replace(old, uri) } }
+    private val overlay = registerForActivityResult(PickVisualMedia()) { if (it != null) model.addOverlay(it) }
+    private val microphone = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) model.startVoice() else model.note = Note("Without the microphone no voice can be recorded") }
     private val song = registerForActivityResult(ActivityResultContracts.OpenDocument()) { if (it != null) model.addMusic(it) }
     private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
-    private val onlyVideos = PickVisualMediaRequest(PickVisualMedia.VideoOnly)
+    private val both = PickVisualMediaRequest(PickVisualMedia.ImageAndVideo)
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -62,19 +68,31 @@ class MainActivity : ComponentActivity(), EditorActions, ExportActions {
                 BackHandler { if (exporting) back() else if (cropping) cropping = false else model.close() }
                 val plan = model.plan(s)
                 val clip = model.clip
-                val video = clip?.let { Probe.facts(it.uri)?.video }
+                val overlay = model.overlay
+                // The crop screen works with clips. For an overlay it gets one that looks the same.
+                val shot = clip ?: overlay?.let { Clip(it.id, it.uri, it.from, it.from + it.end - it.start, turns = it.turns, mirror = it.mirror, crop = it.crop) }
+                val video = shot?.let { Probe.facts(it.uri)?.video }
                 if (exporting && plan != null) ExportScreen(p, plan, s, export, Probe::facts, this)
-                else if (cropping && clip != null && video != null) {
-                    val still by produceState<Bitmap?>(null, clip.id) {
-                        val at = p.at(model.time)?.takeIf { p.clips[it.first].id == clip.id }?.second ?: clip.start
-                        value = Thumbs.still(this@MainActivity, clip.uri, at)
+                else if (cropping && shot != null && video != null) {
+                    val still by produceState<Bitmap?>(null, shot.id) {
+                        val at = if (overlay != null) (overlay.from + model.time - overlay.start).coerceIn(shot.start, shot.end) else p.at(model.time)?.takeIf { p.clips[it.first].id == shot.id }?.second
+                        value = Thumbs.still(this@MainActivity, shot.uri, at ?: shot.start)
                     }
-                    CropScreen(clip, video, still, { cropping = false }) { new -> model.change { it.edit(clip.id) { c -> c.copy(crop = new.crop, turns = new.turns, mirror = new.mirror) } }; cropping = false }
+                    CropScreen(shot, video, still, { cropping = false }) { new ->
+                        model.change {
+                            it.edit(shot.id) { c -> c.copy(crop = new.crop, turns = new.turns, mirror = new.mirror) }.editOverlay(shot.id) { o ->
+                                // What is left keeps its size on the screen.
+                                val before = shownSize(o, video).first
+                                o.copy(crop = new.crop, turns = new.turns, mirror = new.mirror, size = (o.size * shownSize(new, video).first / before).coerceIn(OVERLAYS))
+                            }
+                        }
+                        cropping = false
+                    }
                 } else {
                     // Only while the editor is seen, because phones have few decoders and the export needs them too.
                     val player = remember { ClipPlayer(applicationContext) }
                     DisposableEffect(player) { onDispose { player.release() } }
-                    LifecycleStartEffect(player) { onStopOrDispose { player.pause() } }
+                    LifecycleStartEffect(player) { onStopOrDispose { model.stopVoice(); player.pause() } }
                     EditorScreen(model, s, player, this)
                 }
             }
@@ -106,9 +124,15 @@ class MainActivity : ComponentActivity(), EditorActions, ExportActions {
         model.add(uris)
     }
 
-    override fun pickVideos() = videos.launch(onlyVideos)
-    override fun pickMusic() = song.launch(arrayOf("audio/*"))
-    override fun replace(uri: String) { replacing = uri; otherVideo.launch(onlyVideos) }
+    override fun pickVideos() = videos.launch(both)
+    override fun pickMusic() = song.launch(arrayOf("audio/*", "video/*"))
+    override fun pickOverlay() = overlay.launch(both)
+    override fun record() = microphone.launch(Manifest.permission.RECORD_AUDIO)
+    override fun replace(uri: String) {
+        replacing = uri
+        // Sounds aren't in the gallery.
+        if (Probe.facts(uri)?.video == null && model.project?.sounds?.any { it.uri == uri } == true) otherSound.launch(arrayOf("audio/*", "video/*")) else otherVideo.launch(both)
+    }
     override fun crop() { model.note = null; cropping = true }
 
     override fun export() {

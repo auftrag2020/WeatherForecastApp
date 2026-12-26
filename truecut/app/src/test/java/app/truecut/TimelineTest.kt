@@ -51,7 +51,8 @@ class TimelineTest {
             override fun select(id: Long?) {}
             override fun peek(id: Long, sourceTime: Long) {}
             override fun trim(id: Long, edge: Edge, to: Long) { end = to }
-            override fun captionTimes(id: Long, start: Long, end: Long) {}
+            override fun times(id: Long, start: Long, end: Long, moved: Boolean) {}
+            override fun transition(id: Long) {}
         }
         compose.setContent { AppTheme { Timeline(p, time, selected, { null }, { length }, false, act, Modifier.height(120.dp)) } }
     }

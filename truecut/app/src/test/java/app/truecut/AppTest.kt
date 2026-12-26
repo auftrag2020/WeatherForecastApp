@@ -1,6 +1,22 @@
 package app.truecut
 
 import android.net.Uri
+import app.truecut.media.VideoLayer
+import app.truecut.media.Pictures
+import app.truecut.media.Painter
+import app.truecut.edit.shownSize
+import app.truecut.edit.Transition
+import app.truecut.edit.Pose
+import app.truecut.edit.Overlay
+import app.truecut.edit.Mask
+import app.truecut.edit.Filter
+import app.truecut.edit.Bars
+import app.truecut.edit.Anim
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.onAllNodesWithText
+import android.graphics.Paint
+import android.graphics.Canvas
+import android.graphics.Bitmap
 import android.os.Looper
 import android.view.TextureView
 import androidx.compose.runtime.collectAsState
@@ -69,11 +85,16 @@ class AppTest {
         override fun pause() {}
         override fun scrubbing(on: Boolean) {}
         override fun release() {}
+        override fun overlay(id: Long, view: TextureView?) {}
+        override fun tick(time: Long) {}
+        override var silent = false
     }
 
     private object NoActions : EditorActions, ExportActions {
         override fun pickVideos() {}
         override fun pickMusic() {}
+        override fun pickOverlay() {}
+        override fun record() {}
         override fun replace(uri: String) {}
         override fun export() {}
         override fun crop() {}
@@ -97,7 +118,7 @@ class AppTest {
     /** Files are read in the background and come back over the main thread. */
     private fun settle(done: () -> Boolean) {
         repeat(200) { shadowOf(Looper.getMainLooper()).idle(); if (done()) return; Thread.sleep(50) }
-        error("Nothing came back")
+        error("Nothing came back: ${m.note?.text} ${m.loading} ${m.missing} ${m.project?.clips}")
     }
 
     private fun editor() {
@@ -174,7 +195,7 @@ class AppTest {
         compose.onNodeWithText("Delete").performClick()
         compose.waitForIdle()
         assertTrue(m.project!!.clips.isEmpty())
-        compose.onNodeWithText("Add video").assertExists()
+        compose.onNodeWithText("Add videos or pictures").assertExists()
         m.undo()
         assertEquals(1, m.project!!.clips.size)
     }
@@ -226,13 +247,13 @@ class AppTest {
         compose.onNodeWithContentDescription("Preview").performTouchInput { pinch(center - Offset(40f, 0f), center - Offset(80f, 0f), center + Offset(40f, 0f), center + Offset(80f, 0f)) }
         compose.waitForIdle()
         assertEquals(before * 2, m.project!!.captions[0].size, before * .3f)
-        compose.runOnIdle { m.change { it.editCaption(id) { c -> c.copy(text = "My holiday") }.copy(music = Music("file:///song.mp3", "Song", 60_000_000)) } }
+        compose.runOnIdle { m.change { it.editCaption(id) { c -> c.copy(text = "My holiday") }.copy(sounds = listOf(Music(video.toString(), "Song", 3_000_000, id = 77))) } }
         shot("text")
         assertFalse(m.plan(Settings())!!.exact)
-        compose.runOnIdle { m.selected = EditorModel.MUSIC }
+        compose.runOnIdle { m.selected = 77 }
         shot("music")
         compose.onNodeWithText("Remove").performClick()
-        assertEquals(null, m.project!!.music)
+        assertTrue(m.project!!.sounds.isEmpty())
     }
 
     @Test fun aspectRatio() {
@@ -289,5 +310,136 @@ class AppTest {
         shot("home")
         compose.onNodeWithText("screen120").performClick()
         assertEquals(1, m.project!!.clips.size)
+    }
+
+    /** Red, green, blue and yellow quarters, twice as wide as high. */
+    private fun picture(): String {
+        val b = Bitmap.createBitmap(400, 200, Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        listOf(0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffff00).forEachIndexed { i, color ->
+            c.drawRect(i % 2 * 200f, i / 2 * 100f, i % 2 * 200f + 200, i / 2 * 100f + 100, Paint().apply { this.color = color.toInt() })
+        }
+        return Pictures.save(app, b, true).also { Probe.read(app, it) }
+    }
+
+    @Test fun picturesAsClipsAndOverlays() {
+        val picture = Uri.parse(picture())
+        m.add(listOf(picture))
+        settle { m.project!!.clips.size == 2 }
+        assertEquals(3_000_000, m.project!!.clips[1].length)
+        editor()
+        compose.onNodeWithText("Duration").performClick()
+        compose.onNodeWithText("10 s").performScrollTo().performClick()
+        assertEquals(10_000_000, m.project!!.clips[1].length)
+        shot("picture")
+        compose.onNodeWithText("Filters").performScrollTo().performClick()
+        compose.onNodeWithText("Sepia").performScrollTo().performClick()
+        assertEquals(Filter.SEPIA, m.project!!.clips[1].filter)
+        compose.runOnIdle { m.selected = null }
+        compose.onNodeWithContentDescription("Transition to clip 2").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Dissolve").performClick()
+        assertEquals(Transition.DISSOLVE, m.project!!.clips[1].enter)
+        shot("transition")
+
+        compose.runOnIdle { m.selected = null; m.time = 500_000; m.addOverlay(picture) }
+        settle { m.overlay != null || m.note != null }
+        assertEquals(null, m.note?.text)
+        compose.waitForIdle()
+        val o = m.overlay!!
+        assertEquals(500_000L to 3_500_000L, o.start to o.end)
+        assertEquals(.5f, o.size)
+        // A hand's movement on the picture moves it, and the middle holds it on the way.
+        compose.onNodeWithContentDescription("Preview").performTouchInput { swipeDown(centerY, centerY + 200) }
+        compose.waitForIdle()
+        assertEquals(.5f, m.overlay!!.x)
+        assertTrue(m.overlay!!.y > .55f)
+        compose.onNodeWithText("Shape").performScrollTo().performClick()
+        compose.onNodeWithText("Oval").performClick()
+        compose.onNodeWithText("Animation").performScrollTo().performClick()
+        compose.onAllNodesWithText("Pop")[0].performClick()
+        assertEquals(Mask.CIRCLE to Anim.POP, m.overlay!!.let { it.mask to it.enter })
+        Thread.sleep(500)
+        compose.runOnIdle { m.change { it.editOverlay(o.id) { v -> v.copy(angle = 20f) } } }
+        shot("overlay")
+        // Along the timeline
+        compose.onNodeWithContentDescription("End of overlay").performTouchInput { swipeLeft(centerX, centerX - 60) }
+        compose.waitForIdle()
+        assertTrue(m.overlay!!.end < 3_500_000 && m.overlay!!.start == 500_000L)
+        compose.onNodeWithText("Copy").performScrollTo().performClick()
+        assertEquals(2, m.project!!.overlays.size)
+        assertTrue(m.plan(Settings())!!.pictureReasons.containsAll(listOf("Pictures", "Transitions", "Overlays")))
+    }
+
+    @Test fun stickersAndTextAnimations() {
+        editor()
+        compose.onNodeWithText("Stickers").performScrollTo().performClick()
+        compose.onNodeWithText("🔥").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals("🔥", m.caption!!.text)
+        compose.onNodeWithText("Animation").performClick()
+        compose.onNodeWithText("Typewriter").performScrollTo().performClick()
+        assertEquals(Anim.TYPE, m.caption!!.enter)
+        compose.runOnIdle { m.change { it.editCaption(m.selected!!) { c -> c.copy(text = "Hello", outline = true, angle = -15f, size = .2f) } } }
+        shot("text-animation")
+        // Turned things are found where they are seen, and move the same way as the finger.
+        val x = m.caption!!.x
+        compose.onNodeWithContentDescription("Preview").performTouchInput { swipeRight(centerX, centerX + 100) }
+        compose.waitForIdle()
+        assertTrue(m.caption!!.x > x)
+    }
+
+    @Test fun timesOfSoundsAndVideoOverlays() {
+        val u = video.toString()
+        val length = Probe.facts(u)!!.length
+        m.change { it.copy(sounds = listOf(Music(u, "s", length, id = 50, loop = false, start = 1_000_000)), overlays = listOf(Overlay(51, u, 500_000, 2_000_000, from = 200_000))) }
+        m.soundTimes(50, 1_500_000, m.project!!.length, false)
+        assertEquals(1_500_000L to 500_000L, m.project!!.sounds[0].let { it.start to it.from })
+        m.soundTimes(50, 500_000, 1_000_000, true)
+        assertEquals(500_000L to 500_000L, m.project!!.sounds[0].let { it.start to it.from })
+        // There is no picture before the first one, so the start can only go back as far as the video has some.
+        m.overlayTimes(51, 0, 2_000_000, false)
+        assertEquals(Triple(300_000L, 0L, 2_000_000L), m.project!!.overlays[0].let { Triple(it.start, it.from, it.end) })
+        m.overlayTimes(51, 1_000_000, 2_700_000, true)
+        assertEquals(Triple(1_000_000L, 0L, 2_700_000L), m.project!!.overlays[0].let { Triple(it.start, it.from, it.end) })
+    }
+
+    /** The export asks OpenGL for the same points that the preview draws. */
+    @Test fun videosAreTurnedLikePictures() {
+        val uri = picture()
+        val stored = Pictures.load(uri)
+        val painter = Painter(app, 50_000_000)
+        for (turns in 0..3) for (mirror in listOf(false, true)) {
+            val o = Overlay(1, uri, 0, 1, size = 1f, turns = turns, mirror = mirror, crop = Area(.1f, .2f, .9f, .7f))
+            val (w, h) = shownSize(o, Probe.facts(uri)!!.video!!)
+            val made = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            painter.load(o, w.toFloat())
+            painter.draw(Canvas(made), o, Pose.REST, w.toFloat(), h.toFloat())
+            for (u in listOf(.1f, .4f, .8f)) for (v in listOf(.15f, .5f, .9f)) {
+                val (x, y) = VideoLayer.stored(o, 0, u, v)
+                assertEquals("$turns $mirror $u $v", Integer.toHexString(stored.getPixel((x * 400).toInt(), (y * 200).toInt())), Integer.toHexString(made.getPixel((u * w).toInt(), (v * h).toInt())))
+            }
+        }
+        // A video that players turn by a quarter: its top left is stored at the bottom left.
+        assertEquals(0f to 1f, VideoLayer.stored(Overlay(1, uri, 0, 1), 90, 0f, 0f))
+    }
+
+    @Test fun allTransitions() {
+        val uri = picture()
+        val p = Project(1, "", clips = listOf(Clip(1, uri, 0, 1_000_000), Clip(2, uri, 0, 1_000_000)), bars = Bars.BLUR)
+        val painter = Painter(app, 100_000_000)
+        val sheet = Bitmap.createBitmap(400 * 3, 200 * Transition.entries.size, Bitmap.Config.ARGB_8888)
+        val all = Canvas(sheet).apply { drawColor(0xff202020.toInt()) }
+        Transition.entries.forEachIndexed { row, t ->
+            val q = p.edit(2) { it.copy(enter = t, enterTime = 800_000) }
+            listOf(900_000L, 1_200_000L, 1_500_000L).forEachIndexed { col, time ->
+                val b = Bitmap.createBitmap(396, 196, Bitmap.Config.ARGB_8888)
+                val drawn = painter.overClips(q, time)
+                assertEquals("$t $time", t != Transition.NONE && (if (t.frozen) time in 1_000_000..1_800_000 else time in 600_000..1_400_000), drawn != null)
+                if (drawn != null) painter.drawOverClips(Canvas(b), q, time, 396f, 196f) { painter.loadLast(q, it, 396, 196) }
+                all.drawBitmap(b, col * 400f, row * 200f, null)
+            }
+        }
+        File("build/shots/transitions.png").outputStream().use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 }

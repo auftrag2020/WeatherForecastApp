@@ -56,6 +56,7 @@ object Probe {
     fun read(context: Context, uri: String): Media = known[uri] ?: open(context, uri).also { known[uri] = it }
 
     private fun open(context: Context, uri: String): Media {
+        if (Pictures.isPicture(Uri.parse(uri))) return Pictures.probe(Uri.parse(uri))
         val copy = repaired(context, uri)
         if (!copy.exists()) {
             val (media, direct) = probe(context, Uri.parse(uri))
@@ -91,6 +92,7 @@ object Probe {
     fun tidy(context: Context, used: Collection<String>) {
         val keep = used.map { repaired(context, it) }.toSet()
         folder(context).listFiles()?.filter { it !in keep }?.forEach { it.delete() }
+        Pictures.tidy(context, used)
         known.entries.removeIf { it.value.source != null && it.key !in used }
     }
 

@@ -117,7 +117,7 @@ private fun Overview(p: Project, plan: ExportPlan, s: Settings, facts: (String) 
         Way.NONE -> " The video has no sound."
     }
     if (plan.exact) Headline(Exact, "Exact copy", "The original picture data is copied bit for bit, so there is no quality loss at all.$soundNote")
-    else Headline(Encoded, "Needs re-encoding", "These edits change the picture, so it has to be encoded again. " + (if (p.clips.any { !it.crop.isAll }) "The cropped part keeps its original pixels and frame rate." else "Resolution and frame rate stay the same.") + soundNote)
+    else Headline(Encoded, "Needs re-encoding", "These edits change the picture, so it has to be encoded again. " + (if (p.clips.any { !it.crop.isAll }) "The cropped part keeps its original pixels and frame rate." else if (p.clips.all { facts(it.uri)?.video?.still == true }) "" else "Resolution and frame rate stay the same.") + soundNote)
     if (!plan.exact) Section("Why") {
         plan.pictureReasons.forEach { Text("•  $it", Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
         val offPoints = p.clips.any { c -> facts(c.uri)?.video?.let { !onKeyframe(c, it) } == true }
@@ -143,7 +143,7 @@ private fun Finished(plan: ExportPlan, made: MediaFacts, p: Project, facts: (Str
     val problems = differences(plan, v)
     if (problems.isEmpty()) Headline(Exact, "Your video is ready", if (plan.exact) "An exact copy of the original picture. It is in your gallery, in Movies/TrueCut." else "Checked after the export: resolution and frame rate are as planned. It is in your gallery, in Movies/TrueCut.")
     else Headline(Encoded, "Ready, but not as planned", problems.joinToString(" "))
-    val before = p.clips.mapNotNull { facts(it.uri)?.video }.maxByOrNull { it.width.toLong() * it.height } ?: return
+    val before = p.clips.mapNotNull { facts(it.uri)?.video?.takeIf { v -> !v.still } }.maxByOrNull { it.width.toLong() * it.height } ?: return
     Section("Compared with the original") {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
             Text("", Modifier.weight(1f)); Head("Original"); Head("Exported")
