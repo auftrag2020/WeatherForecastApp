@@ -13,8 +13,6 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
-import androidx.core.app.ServiceCompat
-import androidx.core.content.ContextCompat
 import androidx.media3.transformer.ExportException
 import app.truecut.edit.Project
 import app.truecut.media.Exported
@@ -46,14 +44,20 @@ class ExportService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         notifications.createNotificationChannel(NotificationChannel("export", "Export", NotificationManager.IMPORTANCE_LOW))
-        val type = if (Build.VERSION.SDK_INT >= 35) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING else ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-        ServiceCompat.startForeground(this, RUNNING, notification(0), type)
+        stayAwake()
         if (intent?.action == CANCEL) job?.cancel()
         val project = waiting
         waiting = null
         if (project != null && job?.isActive != true) job = scope.launch { export(project) }
         else if (job?.isActive != true) stopSelf()
         return START_NOT_STICKY
+    }
+
+    private fun stayAwake() {
+        // Not with ServiceCompat: it removes types that it doesn't know yet, and Android ends apps that then have none.
+        val types = listOfNotNull(ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING.takeIf { Build.VERSION.SDK_INT >= 35 }, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        for (type in types) try { return startForeground(RUNNING, notification(maxOf(0, shownPercent)), type) } catch (e: RuntimeException) { Log.w("TrueCut", "Android refused the service type $type", e) }
+        // The export still works then, as long as the app stays open.
     }
 
     private suspend fun export(project: Project) {
@@ -113,10 +117,11 @@ class ExportService : Service() {
             waiting = project
             state.value = ExportState.Running(0f)
             context.getSystemService(NotificationManager::class.java).cancel(FINISHED)
-            ContextCompat.startForegroundService(context, Intent(context, ExportService::class.java))
+            // The app is always open here, so no foreground service has to be promised. Breaking that promise would end the app.
+            context.startService(Intent(context, ExportService::class.java))
         }
 
-        fun cancel(context: Context) { ContextCompat.startForegroundService(context, Intent(context, ExportService::class.java).setAction(CANCEL)) }
+        fun cancel(context: Context) { context.startService(Intent(context, ExportService::class.java).setAction(CANCEL)) }
 
         fun explain(e: Throwable): String = when {
             e is ExportException && e.errorCode in 4000..4999 -> "Your phone's video encoder can't do this. Try another codec, or remove the edits that need re-encoding. (${e.errorCodeName})"

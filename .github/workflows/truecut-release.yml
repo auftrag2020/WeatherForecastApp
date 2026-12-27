@@ -38,7 +38,7 @@ jobs:
             echo "$KEY" | base64 -d > "$RUNNER_TEMP/signing.p12"
             echo "STUNDENBLICK_KEYSTORE=$RUNNER_TEMP/signing.p12" >> "$GITHUB_ENV"
           else
-            echo "::warning::No signing key: this APK cannot be installed over an earlier version."
+            echo "::warning::No signing key: this APK cannot be installed over an earlier version, so it is not published. Add the secrets STUNDENBLICK_KEYSTORE_BASE64 and STUNDENBLICK_KEYSTORE_PASSWORD."
           fi
 
       - name: Test and build
@@ -54,8 +54,9 @@ jobs:
           name: TrueCut-apk
           path: truecut/TrueCut.apk
 
+      # Only with the lasting key. Android refuses an update that is signed with another key than the installed app.
       - name: Publish "truecut" release
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && env.STUNDENBLICK_KEYSTORE != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -64,4 +65,4 @@ jobs:
             --target "${GITHUB_SHA}" \
             --latest=false \
             --title "TrueCut" \
-            --notes "Built from ${GITHUB_SHA::7}. On your Android phone (Android 10 or newer), tap TrueCut.apk below, open the file and install it."
+            --notes "Built from ${GITHUB_SHA::7}. On your Android phone (Android 10 or newer), tap TrueCut.apk below, open the file and install it. It updates an installed TrueCut and keeps your projects."
