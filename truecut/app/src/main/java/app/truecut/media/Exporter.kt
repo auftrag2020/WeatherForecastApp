@@ -2,6 +2,7 @@ package app.truecut.media
 
 import android.content.Context
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.os.StatFs
 import app.truecut.Library
 import app.truecut.Settings
@@ -39,20 +40,15 @@ class Exporter(private val context: Context) {
 
         val (uri, output) = Library.create(context, settings.filePrefix.ifBlank { project.name })
         try {
-            var hearing = Heard.YES
-            output.use { file ->
-                FileOutputStream(file.fileDescriptor).use {
-                    write(project, plan, it, progress) { ensureActive() }
-                    hearing = hear(project, plan, uri)
-                    // The phone can't play the original sound data in the new file. Encoded by the phone itself it can.
-                    if (hearing == Heard.LOST && plan.sound == Way.COPY) {
-                        it.channel.truncate(0)
-                        it.channel.position(0)
-                        plan = plan.copy(sound = Way.ENCODE, soundReasons = listOf("The phone could not play the copied sound"))
-                        write(project, plan, it, progress) { ensureActive() }
-                        hearing = hear(project, plan, uri)
-                    }
-                }
+            // Writing the file closes it, so every try opens it again.
+            suspend fun write(to: ParcelFileDescriptor) = ParcelFileDescriptor.AutoCloseOutputStream(to).use { write(project, plan, it, progress) { ensureActive() } }
+            write(output)
+            var hearing = hear(project, plan, uri)
+            // The phone can't play the original sound data in the new file. Encoded by the phone itself it can.
+            if (hearing == Heard.LOST && plan.sound == Way.COPY) {
+                plan = plan.copy(sound = Way.ENCODE, soundReasons = listOf("The phone could not play the copied sound"))
+                write(context.contentResolver.openFileDescriptor(uri, "rwt") ?: throw IOException("The phone's storage can't be written to"))
+                hearing = hear(project, plan, uri)
             }
             val facts = Probe.read(context, uri.toString()).facts
             Library.publish(context, uri)

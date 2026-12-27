@@ -1,6 +1,11 @@
 package app.truecut
 
 import android.net.Uri
+import org.robolectric.Robolectric
+import androidx.media3.inspector.MediaExtractorCompat
+import android.os.ParcelFileDescriptor
+import android.content.ContentValues
+import android.content.ContentProvider
 import app.truecut.edit.Area
 import app.truecut.edit.Caption
 import app.truecut.edit.Clip
@@ -105,6 +110,37 @@ class CopyTest {
         }
         Probe.tidy(app, emptyList())
         assertTrue(File(app.filesDir, "repaired").list()!!.isEmpty())
+    }
+
+    /** Hands out files like the phone's gallery does. */
+    class Gallery : ContentProvider() {
+        override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor = ParcelFileDescriptor.open(File("src/test/resources/${uri.lastPathSegment}"), ParcelFileDescriptor.MODE_READ_ONLY)
+        override fun onCreate() = true
+        override fun query(uri: Uri, a: Array<String>?, b: String?, c: Array<String>?, d: String?) = null
+        override fun getType(uri: Uri) = "video/mp4"
+        override fun insert(uri: Uri, v: ContentValues?) = null
+        override fun delete(uri: Uri, a: String?, b: Array<String>?) = 0
+        override fun update(uri: Uri, v: ContentValues?, a: String?, b: Array<String>?) = 0
+    }
+
+    /** Phones store a second of picture and then a second of sound, so reading one of them jumps through the file. */
+    @Test fun videosFromTheGalleryAreCopiedWhole() {
+        Robolectric.setupContentProvider(Gallery::class.java, "gallery")
+        val u = "content://gallery/chunks.mp4"
+        val m = Probe.read(app, u).facts
+        for ((start, pictures) in listOf(0L to 90, m.video!!.keyframes[2] to 30)) {
+            export("gallery$start", Clip(1, u, start, m.length))
+            fun samples(type: String) = MediaExtractorCompat(app).run {
+                setDataSource(File(out, "gallery$start.mp4").path)
+                selectTrack((0 until trackCount).first { getTrackFormat(it).getString("mime")!!.startsWith(type) })
+                var n = 0
+                while (sampleTime >= 0) { n++; advance() }
+                release()
+                n
+            }
+            assertEquals(pictures, samples("video/"))
+            assertEquals(pictures / 30f * 48000 / 1024, samples("audio/").toFloat(), 3f)
+        }
     }
 
     @Test fun projectsFromOlderVersionsStillOpen() {

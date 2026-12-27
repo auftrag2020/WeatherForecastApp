@@ -7,11 +7,16 @@ import android.net.Uri
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.container.Mp4OrientationData
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.inspector.MediaExtractorCompat
 import androidx.media3.muxer.BufferInfo
 import androidx.media3.muxer.Mp4Muxer
 import androidx.media3.muxer.SeekableMuxerOutput
 import java.io.FileOutputStream
+import java.io.IOException
 import java.nio.ByteBuffer
 import kotlin.math.roundToLong
 
@@ -29,10 +34,26 @@ object Copier {
 
     private class Sample(val data: ByteBuffer, val time: Long, val flags: Int)
 
+    /** Opens files and remembers when reading one of them failed. */
+    private class Source(private val context: Context) : DataSource.Factory {
+        var failure: IOException? = null
+
+        override fun createDataSource(): DataSource {
+            val real = DefaultDataSource(context, false)
+            return object : DataSource by real {
+                override fun open(dataSpec: DataSpec) = noting { real.open(dataSpec) }
+                override fun read(buffer: ByteArray, offset: Int, length: Int) = noting { real.read(buffer, offset, length) }
+            }
+        }
+
+        private inline fun <T> noting(work: () -> T): T = try { work() } catch (e: IOException) { failure = e; throw e }
+    }
+
     /** Reads one track's pieces one after the other. */
     private class Reader(private val context: Context, private val type: String, private val pieces: List<Piece>, private val track: Int = 0) {
         private var index = -1
         private var extractor: MediaExtractorCompat? = null
+        private val source = Source(context)
         private var buffer = ByteBuffer.allocateDirect(SMALLEST_BUFFER)
         private var last = -1L
         private val sound = type == "audio/"
@@ -46,6 +67,8 @@ object Copier {
                 if (e == null) { if (!open()) { sample = null; return }; continue }
                 val piece = pieces[index]
                 val size = e.sampleSize
+                // The reader takes every error for the end of the file. Then a part of the video would be missing without a word.
+                source.failure?.let { throw IOException("The original video could not be read to its end", it) }
                 val time = if (size < 0) -1 else e.sampleTime - piece.delay
                 // Pictures are stored in decoding order. Everything after the first one past the end may need pictures that are cut off.
                 if (size < 0 || time >= piece.end) { close(); continue }
@@ -68,8 +91,9 @@ object Copier {
 
         private fun open(): Boolean {
             val piece = pieces.getOrNull(++index) ?: return false
-            extractor = MediaExtractorCompat(context).also { e ->
-                e.setDataSource(context, Uri.parse(Probe.source(piece.uri)), null)
+            // Given an address from the gallery directly, it closes the file and fails as soon as it has to jump in it.
+            extractor = MediaExtractorCompat(DefaultExtractorsFactory(), source).also { e ->
+                e.setDataSource(Uri.parse(Probe.source(piece.uri)), 0)
                 val track = (0 until e.trackCount).filter { e.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith(type) == true }[track]
                 e.selectTrack(track)
                 if (piece.start > 0) e.seekTo(piece.start, MediaExtractorCompat.SEEK_TO_PREVIOUS_SYNC)
