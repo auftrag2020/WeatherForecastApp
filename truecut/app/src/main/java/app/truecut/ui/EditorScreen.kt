@@ -57,6 +57,8 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -112,6 +114,7 @@ import app.truecut.edit.Tone
 import app.truecut.edit.Transition
 import app.truecut.edit.canvas
 import app.truecut.edit.clampCaption
+import app.truecut.edit.fills
 import app.truecut.edit.fpsLabel
 import app.truecut.edit.shownSize
 import app.truecut.media.Fonts
@@ -200,7 +203,10 @@ fun EditorScreen(m: EditorModel, s: Settings, preview: Preview, act: EditorActio
                 if (lost != null) Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.widthIn(max = 340.dp)) {
                     Text("A file of this project can't be opened any more: ${Probe.name(LocalContext.current, Uri.parse(lost))}. Choose it again to go on.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Button({ act.replace(lost) }, Modifier.padding(top = 12.dp)) { Text("Choose the file") }
-                } else if (p.clips.isEmpty()) Button(act::pickVideos) { Text("Add videos or pictures") }
+                } else if (p.clips.isEmpty()) Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Button(act::pickVideos) { Text("Add videos or pictures") }
+                    TextButton(m::addBlack) { Text("Add a black clip") }
+                }
                 else if (plan != null) {
                     PreviewBox(p, canvas(p, Probe::facts), m.time, preview.playing, m.selected, object : PreviewActions {
                         override fun attach(view: TextureView) = preview.attach(view)
@@ -225,7 +231,14 @@ fun EditorScreen(m: EditorModel, s: Settings, preview: Preview, act: EditorActio
                 }
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
                     IconButton({ m.settle(); m.selected = null; enlarged = true; preview.play() }, enabled = plan != null && p.clips.isNotEmpty() && m.recording == null) { Icon(painterResource(R.drawable.ic_fullscreen), "Full screen") }
-                    TextButton(act::pickVideos) { Icon(Icons.Filled.Add, null, Modifier.size(18.dp)); Text("Clip") }
+                    Box {
+                        var adding by remember { mutableStateOf(false) }
+                        TextButton({ adding = true }) { Icon(Icons.Filled.Add, null, Modifier.size(18.dp)); Text("Clip") }
+                        DropdownMenu(adding, { adding = false }) {
+                            DropdownMenuItem({ Text("Videos or pictures") }, { adding = false; act.pickVideos() })
+                            DropdownMenuItem({ Text("Black clip") }, { adding = false; preview.pause(); m.addBlack() })
+                        }
+                    }
                 }
             }
             if (!typing && !big) Timeline(
@@ -297,10 +310,13 @@ fun EditorScreen(m: EditorModel, s: Settings, preview: Preview, act: EditorActio
                                 if (!still) Open(Panel.SPEED, "Speed", R.drawable.ic_speed)
                                 if (!still) Open(Panel.VOLUME, "Volume", R.drawable.ic_volume)
                                 Open(Panel.TRANSITION, "Transition", R.drawable.ic_transition)
-                                Open(Panel.FILTER, "Filters", R.drawable.ic_filter)
-                                Open(Panel.COLORS, "Colours", R.drawable.ic_colors)
-                                Tool("Crop, turn", painterResource(R.drawable.ic_crop)) { preview.pause(); act.crop() }
-                                Open(Panel.MOTION, "Movement", R.drawable.ic_motion)
+                                // None of this can be seen on plain black.
+                                if (!clip.blank) {
+                                    Open(Panel.FILTER, "Filters", R.drawable.ic_filter)
+                                    Open(Panel.COLORS, "Colours", R.drawable.ic_colors)
+                                    Tool("Crop, turn", painterResource(R.drawable.ic_crop)) { preview.pause(); act.crop() }
+                                    Open(Panel.MOTION, "Movement", R.drawable.ic_motion)
+                                }
                                 Open(Panel.FRAME, "Aspect ratio", R.drawable.ic_frame)
                                 Tool("Copy", painterResource(R.drawable.ic_copy)) { m.duplicate(clip.id) }
                                 Tool("Earlier", rememberVectorPainter(Icons.AutoMirrored.Filled.KeyboardArrowLeft), enabled = p.clips.first() != clip) { m.change { it.move(clip.id, -1) }; seek(m.project!!.startOf(m.project!!.clips.indexOfFirst { it.id == clip.id })) }
@@ -495,7 +511,7 @@ private fun FramePanel(p: Project, m: EditorModel) {
             FilterChip(f.fill, { set(f.copy(fill = true)) }, { Text("Fill, cut off edges") })
         }
         val (w, h) = canvas(p, Probe::facts)
-        val beside = f?.fill != true && p.clips.any { c -> Probe.facts(c.uri)?.video?.let { v -> shownSize(c, v).let { (cw, ch) -> abs(cw * h - ch * w) > 2 * max(w, h) } } == true }
+        val beside = p.clips.any { c -> !p.fills(c) && Probe.facts(c.uri)?.video?.let { v -> shownSize(c, v).let { (cw, ch) -> abs(cw * h - ch * w) > 2 * max(w, h) } } == true }
         if (beside) { Hint("Next to the clips"); Chips(Bars.entries, p.bars, { it.label }) { v -> m.settle(); m.change { it.copy(bars = v) } } }
         Text("Video size: $w × $h", Modifier.padding(horizontal = 16.dp), style = hint, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }

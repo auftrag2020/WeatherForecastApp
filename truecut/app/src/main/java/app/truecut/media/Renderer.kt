@@ -54,6 +54,7 @@ import app.truecut.edit.Project
 import app.truecut.edit.SHORTEST
 import app.truecut.edit.clampCaption
 import app.truecut.edit.clampOverlay
+import app.truecut.edit.fills
 import app.truecut.edit.fade
 import app.truecut.edit.lookMatrix
 import app.truecut.edit.pose
@@ -222,7 +223,7 @@ class Renderer(private val context: Context, private val project: Project, priva
         if (!c.crop.isAll) add(Crop(c.crop.left * 2 - 1, c.crop.right * 2 - 1, 1 - c.crop.bottom * 2, 1 - c.crop.top * 2))
         if (lookMatrix(c) != null) add(Colors(c))
         val (w, h) = shownSize(c, v)
-        val fill = project.frame?.fill == true
+        val fill = project.fills(c)
         // Up to a rounded pixel there is nothing next to the clip.
         val beside = !fill && min(plan.width / w.toFloat(), plan.height / h.toFloat()).let { s -> plan.width - w * s > 2 || plan.height - h * s > 2 }
         // Pictures that already have the right size are left alone, so their pixels are not resampled.

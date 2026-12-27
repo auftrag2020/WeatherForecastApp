@@ -75,9 +75,10 @@ fun HomeScreen(m: EditorModel, s: Settings, pick: () -> Unit) {
         LazyColumn(Modifier.fillMaxSize().padding(room), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             item {
                 Text("Edits videos in their original resolution, frame rate and quality.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Button(pick, Modifier.fillMaxWidth().padding(vertical = 20.dp), enabled = !m.loading) {
+                Button(pick, Modifier.fillMaxWidth().padding(top = 20.dp), enabled = !m.loading) {
                     Icon(Icons.Filled.Add, null, Modifier.size(20.dp)); Text("New video", Modifier.padding(8.dp))
                 }
+                TextButton(m::addBlack, Modifier.fillMaxWidth().padding(bottom = 12.dp), enabled = !m.loading) { Text("Start with a black clip") }
                 if (m.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             }
             if (m.projects.isNotEmpty()) item { Text("Projects", Modifier.padding(bottom = 4.dp), MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall) }

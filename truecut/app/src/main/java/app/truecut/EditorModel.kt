@@ -132,16 +132,28 @@ class EditorModel(app: Application) : AndroidViewModel(app) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
             loading = true
-            val good = load(take(uris))
-            if (good.isEmpty()) return@launch
-            val old = project
-            val p = old ?: Project(System.currentTimeMillis(), withContext(Dispatchers.IO) { Probe.name(getApplication(), uris[0]).substringBeforeLast('.') })
-            var id = p.newId()
-            val new = good.map { Clip(id++, it, 0, if (still(it)) STILL else Probe.facts(it)!!.length) }
-            val at = if (p.clips.isEmpty()) 0 else p.at(time)!!.first + 1
-            val result = p.copy(clips = p.clips.take(at) + new + p.clips.drop(at))
-            if (old == null) result.copy(changed = System.currentTimeMillis()).let { open(it); save(it) } else { change { result }; time = result.startOf(at); selected = new[0].id }
+            put(load(take(uris))) { Probe.name(getApplication(), uris[0]).substringBeforeLast('.') }
         }
+    }
+
+    /** Adds a clip that is only black, for which no file is needed. */
+    fun addBlack() {
+        viewModelScope.launch {
+            loading = true
+            val made = try { withContext(Dispatchers.IO) { Pictures.black(getApplication()) } } catch (e: Exception) { loading = false; note = Note(ExportService.explain(e)); return@launch }
+            put(load(listOf(made))) { "New video" }
+        }
+    }
+
+    private suspend fun put(good: List<String>, name: () -> String) {
+        if (good.isEmpty()) return
+        val old = project
+        val p = old ?: Project(System.currentTimeMillis(), withContext(Dispatchers.IO) { name() })
+        var id = p.newId()
+        val new = good.map { Clip(id++, it, 0, if (still(it)) STILL else Probe.facts(it)!!.length) }
+        val at = if (p.clips.isEmpty()) 0 else p.at(time)!!.first + 1
+        val result = p.copy(clips = p.clips.take(at) + new + p.clips.drop(at))
+        if (old == null) result.copy(changed = System.currentTimeMillis()).let { open(it); save(it) } else { change { result }; time = result.startOf(at); selected = new[0].id }
     }
 
     private fun still(uri: String) = Probe.facts(uri)?.video?.still == true

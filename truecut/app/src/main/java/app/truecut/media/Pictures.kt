@@ -9,6 +9,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import androidx.core.net.toFile
+import app.truecut.edit.BLANK
 import app.truecut.edit.MediaFacts
 import app.truecut.edit.VideoFacts
 import java.io.File
@@ -37,6 +38,14 @@ object Pictures {
     fun add(context: Context, uri: Uri): String {
         val bitmap = try { decode(ImageDecoder.createSource(context.contentResolver, uri), LARGEST) } catch (e: IOException) { throw IOException("This picture can't be opened", e) }
         return save(context, bitmap, bitmap.hasAlpha())
+    }
+
+    /** Blocking. A picture that is black all over. It is small, because it can be drawn at any size without a difference. */
+    fun black(context: Context): String {
+        val to = File(folder(context).apply { mkdirs() }, "$BLANK${UUID.randomUUID()}.png")
+        val b = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.BLACK) }
+        to.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        return Uri.fromFile(to).toString()
     }
 
     /** [exact] pictures lose nothing at all. The others are stored with the best JPEG quality. */

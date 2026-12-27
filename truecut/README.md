@@ -7,6 +7,7 @@ Edits videos on an Android phone (Android 10 or newer) without lowering their re
 ## What it can do
 
 - **Clips:** cut, trim, join, reorder, copy, crop, turn, mirror, slow down and speed up videos. Pictures can be clips too, shown for any length.
+- **Black clips:** plain black for any length, without a file, also as the start of a new video.
 - **Freeze frame:** holds the picture at the playhead for as long as you like.
 - **Overlays:** pictures and videos on top of the video, which can be moved, resized, turned, cropped, cut into a circle or rounded, made transparent and animated.
 - **Text and stickers:** 38 fonts, any colour, outline, background, animations such as a typewriter, and emoji as stickers.
