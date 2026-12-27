@@ -10,7 +10,12 @@ interface Shot {
     val turns: Int
     val mirror: Boolean
     val crop: Area
+    /** Nothing but black, made by the app itself. It takes any shape. */
+    val blank: Boolean get() = uri.substringAfterLast('/').startsWith(BLANK)
 }
+
+/** How the names of the black pictures start. */
+const val BLANK = "black-"
 
 enum class Mask(val label: String) { NONE("Rectangle"), ROUND("Rounded"), CIRCLE("Oval") }
 

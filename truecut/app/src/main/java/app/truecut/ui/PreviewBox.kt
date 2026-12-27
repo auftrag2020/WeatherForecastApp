@@ -63,6 +63,7 @@ import app.truecut.edit.Pose
 import app.truecut.edit.Project
 import app.truecut.edit.Shot
 import app.truecut.edit.VideoFacts
+import app.truecut.edit.fills
 import app.truecut.edit.fit
 import app.truecut.edit.lookMatrix
 import app.truecut.edit.pose
@@ -266,7 +267,7 @@ private fun upright(angle: Float): Float {
 private fun BoxScope.Clips(p: Project, clip: Clip?, canvas: Pair<Int, Int>, w: Float, h: Float, playing: Boolean, time: Long, attach: (TextureView) -> Unit) {
     val density = LocalDensity.current
     fun dp(px: Float) = with(density) { px.toDp() }
-    val fill = p.frame?.fill == true
+    val fill = clip?.let(p::fills) ?: false
     val video = clip?.let { Probe.facts(it.uri)?.video }
     var view by remember { mutableStateOf<TextureView?>(null) }
     val still by produceState<Bitmap?>(null, clip?.uri, video?.still) {

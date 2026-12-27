@@ -25,6 +25,7 @@ import app.truecut.edit.Pose
 import app.truecut.edit.Project
 import app.truecut.edit.Shot
 import app.truecut.edit.Transition
+import app.truecut.edit.fills
 import app.truecut.edit.fit
 import app.truecut.edit.lookMatrix
 import app.truecut.edit.shownSize
@@ -106,7 +107,7 @@ class Painter(private val context: Context, memory: Int) {
 
     /** A clip's picture with everything next to it. */
     fun clip(canvas: Canvas, b: Bitmap, c: Clip, p: Project, width: Float, height: Float) {
-        val fill = p.frame?.fill == true
+        val fill = p.fills(c)
         val v = Probe.facts(c.uri)?.video ?: return
         canvas.drawColor(p.bars.color ?: Color.BLACK)
         val filter = lookMatrix(c)?.let(::colorFilter)

@@ -1,6 +1,7 @@
 package app.truecut
 
 import android.net.Uri
+import app.truecut.edit.Frame
 import app.truecut.media.VideoLayer
 import app.truecut.media.Pictures
 import app.truecut.media.Painter
@@ -160,6 +161,43 @@ class AppTest {
         compose.onNodeWithText("Move by 0.5 s to avoid that").performClick()
         compose.waitForIdle()
         assertTrue(m.project!!.clips[0].end in listOf(500_000L, 1_000_000L))
+    }
+
+    @Test fun blackClipsNeedNoFile() {
+        editor()
+        val size = m.plan(Settings())!!.let { it.width to it.height }
+        compose.onNodeWithText("Clip").performClick()
+        compose.onNodeWithText("Black clip").performClick()
+        settle { m.project!!.clips.size == 2 }
+        compose.waitForIdle()
+        val black = m.project!!.clips[1]
+        assertTrue(black.blank && black.id == m.selected && black.length == 3_000_000L)
+        // It never changes the size, and there are no coloured bars next to it.
+        compose.runOnIdle { m.change { it.copy(bars = Bars.WHITE) } }
+        val plan = m.plan(Settings())!!
+        assertEquals(size, plan.width to plan.height)
+        assertEquals(listOf("Black clips"), plan.pictureReasons)
+        compose.onNodeWithText("Duration").assertExists()
+        compose.onNodeWithText("Filters").assertDoesNotExist()
+        shot("black")
+        m.show(black.id, 60_000_000)
+        assertEquals(60_000_000L, m.project!!.clips[1].length)
+    }
+
+    @Test fun aVideoCanStartWithNothingButBlack() {
+        m.close()
+        compose.setContent { AppTheme { HomeScreen(m, Settings()) {} } }
+        compose.onNodeWithText("Start with a black clip").performClick()
+        settle { m.project != null && !m.loading }
+        assertEquals(1920 to 1080, m.plan(Settings())!!.let { it.width to it.height })
+        m.change { it.copy(frame = Frame(9, 16)) }
+        assertEquals(1080 to 1920, m.plan(Settings())!!.let { it.width to it.height })
+        // A video that is added later sets the size.
+        m.change { it.copy(frame = null) }
+        m.add(listOf(video))
+        settle { m.project!!.clips.size == 2 }
+        val v = Probe.facts(video.toString())!!.video!!
+        assertEquals(v.shownWidth to v.shownHeight, m.plan(Settings())!!.let { it.width to it.height })
     }
 
     @Test fun previewFillsTheScreen() {

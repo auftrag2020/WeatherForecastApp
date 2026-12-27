@@ -325,6 +325,22 @@ class ExportTest {
         assertTrue(found.toString(), "Exception" !in found)
     }
 
+    /** Black before and after a video, next to which nothing else is seen, not even with white bars. */
+    @Test fun blackClipsAreBlack() {
+        val u = uri("camera.mp4")
+        val black = Pictures.black(app).also { Probe.read(app, it) }
+        val p = Project(1, "", clips = listOf(Clip(1, black, 0, 1_000_000), Clip(2, u, 0, 1_000_000), Clip(3, black, 0, 1_000_000)), bars = Bars.WHITE)
+        val file = File(out, "black.mp4")
+        runBlocking { FileOutputStream(file).use { Exporter(app).write(p, plan(p, CodecChoice.SAME, Fidelity.HIGH, Probe::facts), it, {}) } }
+        val r = android.media.MediaMetadataRetriever().apply { setDataSource(file.path) }
+        fun brightest(t: Long) = r.getFrameAtTime(t, android.media.MediaMetadataRetriever.OPTION_CLOSEST)!!.let { b ->
+            (0 until 10).maxOf { x -> (0 until 10).maxOf { y -> b.getPixel(b.width * x / 10, b.height * y / 10).let { maxOf(it shr 16 and 255, it shr 8 and 255, it and 255) } } }
+        }
+        val seen = listOf(500_000L, 1_500_000L, 2_500_000L).map(::brightest)
+        assertTrue(seen.toString(), seen[0] < 12 && seen[1] > 60 && seen[2] < 12)
+        assertEquals(0, loudness(file, 6)[0])
+    }
+
     /** Media3 reads the start of Opus sound in MP4 files wrongly, which the app has to put right. */
     @Test fun opusIsCompleteFromTheStart() {
         val u = uri("opus.mp4")

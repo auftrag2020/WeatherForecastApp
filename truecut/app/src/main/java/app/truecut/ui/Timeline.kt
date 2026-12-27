@@ -251,7 +251,7 @@ private fun ClipBlock(
             Strip(c.copy(start = first, end = max(first + 1, last)), x, w, screen, px, video)
             if (showCopyPoints && video != null) CopyPoints(video.keyframes, first, last, x, w, screen, px / c.speed)
             if (w > 160) Text(
-                listOfNotNull(clock(c.toTimeline(end - start)), if (video?.still == true) "picture" else null, if (c.speed != 1f) speedLabel(c.speed) else null, if (c.volume == 0f) "muted" else null).joinToString("  "),
+                listOfNotNull(clock(c.toTimeline(end - start)), if (c.blank) "black" else if (video?.still == true) "picture" else null, if (c.speed != 1f) speedLabel(c.speed) else null, if (c.volume == 0f) "muted" else null).joinToString("  "),
                 Modifier.align(Alignment.BottomStart).padding(start = if (selected) HANDLE + 4.dp else 4.dp, bottom = 3.dp).background(Color(0xa6000000), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp),
                 Color.White, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false,
             )

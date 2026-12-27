@@ -69,11 +69,19 @@ fun shownSize(c: Shot, v: VideoFacts): Pair<Int, Int> {
     return max(16, (w * c.crop.width / 2f).roundToInt() * 2) to max(16, (h * c.crop.height / 2f).roundToInt() * 2)
 }
 
+/** Whether a clip covers the whole picture, whatever its own shape is. */
+fun Project.fills(c: Shot) = frame?.fill == true || c.blank
+
 /** The finished picture is as large as the largest video, so no video loses pixels unless the shapes differ. Photos only decide when there is no video. */
 fun canvas(p: Project, facts: (String) -> MediaFacts?): Pair<Int, Int> {
     val shots = p.clips.mapNotNull { c -> facts(c.uri)?.video?.let { c to it } }
     val moving = shots.filter { !it.second.still }
-    val sizes = moving.ifEmpty { shots }.map { (c, v) ->
+    if (shots.isNotEmpty() && shots.all { it.first.blank }) {
+        // Nothing has a size yet, so it becomes full HD in the chosen shape.
+        val r = p.frame?.ratio ?: (16 / 9f)
+        return if (r >= 1) even(1080.0 * r) to 1080 else 1080 to even(1080.0 / r)
+    }
+    val sizes = moving.ifEmpty { shots.filter { !it.first.blank } }.map { (c, v) ->
         val (w, h) = shownSize(c, v)
         // Photos have far more pixels than videos, and more than phones can encode.
         val scale = if (v.still) min(1f, min(3840f / max(w, h), 2160f / min(w, h))) else 1f
@@ -118,7 +126,7 @@ fun plan(p: Project, codec: CodecChoice, fidelity: Fidelity, facts: (String) -> 
     p.clips.forEachIndexed { i, c ->
         val v = videos[i]
         val which = if (p.clips.size == 1) "" else " of clip ${i + 1}"
-        if (v.still) { why += "Pictures"; return@forEachIndexed }
+        if (v.still) { why += if (c.blank) "Black clips" else "Pictures"; return@forEachIndexed }
         if (!v.copies) why += "The format$which can't be copied into an MP4"
         if (!c.crop.isAll) why += "Crop$which"
         if (c.mirror) why += "Mirroring$which"
@@ -135,7 +143,7 @@ fun plan(p: Project, codec: CodecChoice, fidelity: Fidelity, facts: (String) -> 
     if (pictured.isNotEmpty()) why += "Overlays"
 
     val (w, h) = canvas(p, facts)
-    if (p.frame != null && p.clips.indices.any { shownSize(p.clips[it], videos[it]) != w to h }) why += "Aspect ratio"
+    if (p.frame != null && p.clips.indices.any { !p.clips[it].blank && shownSize(p.clips[it], videos[it]) != w to h }) why += "Aspect ratio"
 
     val whySound = LinkedHashSet<String>()
     val heard = p.clips.indices.map { media[it].sound != null && p.clips[it].volume > 0f }
@@ -157,7 +165,7 @@ fun plan(p: Project, codec: CodecChoice, fidelity: Fidelity, facts: (String) -> 
     val fps = moving.ifEmpty { filmed.ifEmpty { videos } }.maxOf { it.fps }
     // Pictures from the phone's gallery and most effects have no HDR version.
     val plain = stills || filmed.isNotEmpty() || p.clips.indices.any { p.transition(it)?.first?.frozen == true } ||
-        p.bars.color.let { it != null && it != Bars.BLACK.color } && p.frame?.fill != true && p.clips.indices.any { shownSize(p.clips[it], videos[it]) != w to h }
+        p.bars.color.let { it != null && it != Bars.BLACK.color } && p.clips.indices.any { !p.fills(p.clips[it]) && shownSize(p.clips[it], videos[it]) != w to h }
     val hdr = !plain && videos.all { it.hdr && it.transfer == first.transfer }
     val flatten = !hdr && videos.any { it.hdr }
     if (flatten && plain) why += "HDR becomes normal colours, because of pictures, overlays, transitions or coloured bars"
