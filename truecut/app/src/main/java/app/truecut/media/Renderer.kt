@@ -140,6 +140,8 @@ class Renderer(private val context: Context, private val project: Project, priva
             } catch (e: ExportException) {
                 val encoding = e.errorCode in listOf(
                     ExportException.ERROR_CODE_ENCODER_INIT_FAILED, ExportException.ERROR_CODE_ENCODING_FAILED, ExportException.ERROR_CODE_ENCODING_FORMAT_UNSUPPORTED,
+                    // Some encoders don't fail but simply stop answering.
+                    ExportException.ERROR_CODE_MUXING_TIMEOUT,
                 )
                 if (!encoding || i == tries.lastIndex) throw e
             }

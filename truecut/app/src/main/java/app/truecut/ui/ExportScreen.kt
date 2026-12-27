@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -71,7 +72,14 @@ fun ExportScreen(p: Project, plan: ExportPlan, s: Settings, state: ExportState, 
                 is ExportState.Done -> Finished(state.result.plan, state.result.facts, state.result.hearing, p, facts)
                 else -> Overview(p, plan, s, facts, state is ExportState.Idle || state is ExportState.Failed, act)
             }
-            if (state is ExportState.Failed) Text(state.message, Modifier.padding(4.dp, 20.dp), MaterialTheme.colorScheme.error)
+            if (state is ExportState.Failed) {
+                Text(state.message, Modifier.padding(4.dp, 20.dp, 4.dp, 4.dp), MaterialTheme.colorScheme.error)
+                if (state.details.isNotEmpty()) {
+                    val context = LocalContext.current
+                    OutlinedButton({ context.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("TrueCut", state.details)) }) { Text("Copy error details") }
+                    SelectionContainer { Text(state.details, Modifier.padding(4.dp, 12.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
+                }
+            }
         }
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             when (state) {

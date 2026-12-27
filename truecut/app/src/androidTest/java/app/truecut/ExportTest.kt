@@ -334,6 +334,12 @@ class ExportTest {
         Library.publish(app, u)
         try {
             val m = Probe.read(app, u.toString()).facts
+            // With a text the picture is encoded, and the sound still copied.
+            val text = Project(1, "", clips = listOf(Clip(1, u.toString(), 500_000, m.length)), captions = listOf(Caption(2, "Hello", 0, 1_000_000)))
+            val encoded = runBlocking { Exporter(app).export(text, Settings()) {} }
+            app.contentResolver.delete(encoded.uri, null, null)
+            assertEquals(Way.ENCODE to Heard.YES, encoded.plan.picture to encoded.hearing)
+            assertEquals((m.length - 500_000) / 1e6, encoded.facts.length / 1e6, .1)
             for (start in listOf(0L, 1_000_000L)) {
                 val done = runBlocking { Exporter(app).export(Project(1, "", clips = listOf(Clip(1, u.toString(), start, m.length))), Settings()) {} }
                 val file = File(out, "gallery.mp4")

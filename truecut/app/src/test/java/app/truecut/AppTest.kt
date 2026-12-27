@@ -311,6 +311,15 @@ class AppTest {
         assertTrue(m.project!!.sounds.isEmpty())
     }
 
+    @Test fun failuresCanBeCopied() {
+        val details = ExportService.details(app, m.project!!, IllegalStateException("Broken", java.io.IOException("No access to content://media/1 here")))
+        assertTrue(details, "120" in details && "No access to [file] here" in details && "content://" !in details)
+        compose.setContent { AppTheme { ExportScreen(m.project!!, m.plan(Settings())!!, Settings(), ExportState.Failed("Broken", details), Probe::facts, NoActions) } }
+        compose.onNodeWithText("Copy error details").performScrollTo().performClick()
+        assertEquals(details, app.getSystemService(android.content.ClipboardManager::class.java).primaryClip!!.getItemAt(0).text)
+        shot("failed")
+    }
+
     @Test fun aspectRatio() {
         editor()
         compose.onNodeWithText("Aspect ratio").performScrollTo().performClick()

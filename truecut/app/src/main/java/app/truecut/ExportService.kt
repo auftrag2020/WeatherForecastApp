@@ -15,6 +15,8 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.media3.transformer.ExportException
 import app.truecut.edit.Project
+import app.truecut.edit.plan
+import app.truecut.media.Probe
 import app.truecut.media.Exported
 import app.truecut.media.Exporter
 import kotlinx.coroutines.CancellationException
@@ -30,7 +32,8 @@ sealed interface ExportState {
     data object Idle : ExportState
     data class Running(val progress: Float) : ExportState
     data class Done(val result: Exported) : ExportState
-    data class Failed(val message: String) : ExportState
+    /** [details] say exactly what happened, for whoever has to fix it. */
+    data class Failed(val message: String, val details: String = "") : ExportState
 }
 
 /** Keeps the export running while the app is in the background or the screen is off. */
@@ -76,7 +79,7 @@ class ExportService : Service() {
             throw e
         } catch (e: Throwable) {
             Log.e("TrueCut", "Export failed", e)
-            state.value = ExportState.Failed(explain(e))
+            state.value = ExportState.Failed(explain(e), details(this, project, e))
             finished("The export failed", explain(e))
         } finally {
             lock.release()
@@ -128,7 +131,25 @@ class ExportService : Service() {
             e is ExportException && e.errorCode in 3000..3999 -> "Your phone can't read this video's format. (${e.errorCodeName})"
             e is ExportException -> "Something went wrong while exporting. (${e.errorCodeName})"
             e is SecurityException || e is java.io.FileNotFoundException -> "A video or the music can't be opened any more. It may have been moved or deleted."
-            else -> e.message ?: "Something went wrong while exporting."
+            else -> e.message ?: "Something went wrong while exporting. (${e.javaClass.simpleName})"
         }
+
+        /** The app, the phone, what was exported and the error. Without the names of files. */
+        fun details(context: Context, p: Project, e: Throwable): String = buildString {
+            appendLine("TrueCut ${version(context)}, ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}")
+            p.clips.forEach { c ->
+                val f = Probe.facts(c.uri)
+                val v = f?.video
+                appendLine("Clip ${c.start / 1000}-${c.end / 1000} ms x${c.speed}: ${v?.width}x${v?.height} ${v?.fps} fps ${v?.mime} ${v?.bitrate} hdr=${v?.hdr} still=${v?.still}, sound ${f?.sound?.mime} ${f?.sound?.rate} ${f?.sound?.channels}")
+            }
+            appendLine("${p.captions.size} texts, ${p.overlays.size} overlays, ${p.sounds.size} sounds, frame ${p.frame}")
+            try { plan(p, SettingsStore.get(context).value.codec, SettingsStore.get(context).value.fidelity, Probe::facts).let { appendLine("${it.picture}/${it.sound} ${it.width}x${it.height} ${it.fps} fps ${it.mimes} ${it.bitrate} hdr=${it.hdr}: ${it.pictureReasons + it.soundReasons}") } } catch (_: Exception) {}
+            generateSequence(e) { it.cause }.take(6).forEach { cause ->
+                appendLine("${cause.javaClass.name}: ${if (cause is ExportException) cause.errorCodeName + " " else ""}${cause.message}".replace(Regex("(content|file)://\\S+|/(storage|data)/\\S+"), "[file]"))
+                cause.stackTrace.take(6).forEach { appendLine("  at $it") }
+            }
+        }
+
+        fun version(context: Context): String = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?"
     }
 }

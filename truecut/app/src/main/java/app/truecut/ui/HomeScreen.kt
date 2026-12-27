@@ -120,6 +120,7 @@ fun SettingsDialog(s: Settings, change: ((Settings) -> Settings) -> Unit, close:
             Choice("Quality when re-encoding", s.fidelity, Fidelity.entries, { it.label }, { it.hint }) { v -> change { it.copy(fidelity = v) } }
             Choice("Codec when re-encoding", s.codec, CodecChoice.entries, { it.label }) { v -> change { it.copy(codec = v) } }
             OutlinedTextField(s.filePrefix, { v -> change { it.copy(filePrefix = v) } }, Modifier.padding(16.dp).fillMaxWidth(), label = { Text("File names start with") }, singleLine = true)
+            Text("TrueCut ${app.truecut.ExportService.version(LocalContext.current)}", Modifier.padding(horizontal = 16.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }
     },
 )
