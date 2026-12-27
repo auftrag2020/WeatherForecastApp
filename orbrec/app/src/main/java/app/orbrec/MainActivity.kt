@@ -122,7 +122,7 @@ class MainActivity : ComponentActivity(), Actions {
 fun describe(s: Settings, spec: VideoSpec, wanted: VideoSpec, screenShortSide: Int, screenRate: Int): String {
     val lower = spec.shortSide < wanted.shortSide || spec.fps < s.fps
     return buildString {
-        append("${spec.width} × ${spec.height}, ${spec.fps} fps, ${spec.codec.label}, about ${(spec.bitrate + 500_000) / 1_000_000} Mbit/s")
+        append("${spec.width} × ${spec.height}, ${if (spec.everyFrame) "up to " else ""}${spec.fps} fps, ${spec.codec.label}, about ${(spec.bitrate + 500_000) / 1_000_000} Mbit/s")
         if (lower) append(". Your phone doesn't promise to manage the resolution and frame rate you picked, so it uses this.")
         else if (s.resolution > screenShortSide) append(". Your screen only shows ${screenShortSide}p, so this gives a larger file but no extra detail.")
         else if (spec.fps > screenRate) append(". Your screen only shows $screenRate fps, so the video can't get smoother than that.")

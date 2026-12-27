@@ -63,6 +63,9 @@ data class Settings(
 
     /** Overrules resolution, frames, quality and sound quality with the most this phone can give. */
     val max: Boolean = false,
+
+    /** Not a choice of its own and not saved: worked out from "like the screen" right before recording. */
+    val everyFrame: Boolean = false,
 )
 
 class SettingsStore(private val prefs: SharedPreferences) {

@@ -49,6 +49,7 @@ class Engine(
         private set
 
     val bytes get() = if (::mp4.isInitialized) mp4.bytes else 0
+    val averageFps get() = if (::mp4.isInitialized) mp4.averageFps else null
     val lengthMs get() = if (::clock.isInitialized) clock.length(now()) / 1000 else 0
 
     private fun now() = System.nanoTime() / 1000
