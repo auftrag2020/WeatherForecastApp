@@ -8,7 +8,9 @@ import app.orbrec.rec.amplify
 import app.orbrec.rec.averageFps
 import app.orbrec.rec.videoSize
 import app.orbrec.rec.videoSpecs
+import app.orbrec.rec.rateToHold
 import app.orbrec.rec.resolved
+import app.orbrec.rec.resultText
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -58,6 +60,17 @@ class PlanTest {
         assertTrue("up to 144 fps" in describe(s, specs[0], specs[0], 1080, 144))
         assertEquals("120 pictures a second stay 120", 120, averageFps(1201, 50_000, 10_050_000))
         assertEquals(null, averageFps(1, 0, 0))
+    }
+
+    @Test fun screenKeepsItsRate() {
+        val follow = videoSpecs(Settings(fps = 0).resolved(144), 1080, 2400)[0]
+        assertEquals("stays where the game had it", 120, rateToHold(follow, 120))
+        assertEquals(null, rateToHold(follow, 60))
+        assertEquals(120, rateToHold(videoSpecs(Settings(fps = 120), 1080, 2400)[0], 60))
+        assertEquals(null, rateToHold(videoSpecs(Settings(fps = 60), 1080, 2400)[0], 144))
+        assertEquals("118 fps on average, screen at 120 Hz", resultText(118, 120, 120))
+        assertEquals("70 fps on average, screen at 60 to 144 Hz", resultText(70, 60, 144))
+        assertEquals(null, resultText(null, 60, 60))
     }
 
     @Test fun maxOverrulesTheOtherChoices() {

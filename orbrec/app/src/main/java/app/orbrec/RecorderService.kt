@@ -38,7 +38,9 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.IntentCompat
 import app.orbrec.rec.Engine
 import app.orbrec.rec.ShakeDetector
+import app.orbrec.rec.rateToHold
 import app.orbrec.rec.resolved
+import app.orbrec.rec.resultText
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.concurrent.thread
@@ -70,6 +72,11 @@ class RecorderService : Service() {
     private var countdown: CountdownView? = null
     private var awake: View? = null
     private var used = Settings()
+
+    /** Refresh rate of the screen before Android's question came up. */
+    private var rateBefore = 0
+    private var slowest = 0
+    private var fastest = 0
     private val store by lazy { SettingsStore.get(this) }
     private val windows by lazy { getSystemService(WindowManager::class.java) }
     private val state get() = Status.state.value
@@ -136,7 +143,7 @@ class RecorderService : Service() {
 
     private fun act(action: BallAction) {
         when (action) {
-            BallAction.RECORD -> startActivity(StartActivity.intent(this))
+            BallAction.RECORD -> { rateBefore = currentRate(); startActivity(StartActivity.intent(this)) }
             BallAction.OPEN -> startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             BallAction.HIDE -> { store.update { it.copy(ball = false) }; refresh() }
             BallAction.NOTHING -> {}
@@ -222,12 +229,14 @@ class RecorderService : Service() {
         val info = "${spec.width} × ${spec.height}, ${if (spec.everyFrame) "up to " else ""}${spec.fps} fps"
         Status.flow.value = State.Recording(0, 0, false, info)
         foreground(ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
-        if ((used.keepScreenOn || (spec.fps > 60 && !spec.everyFrame)) && android.provider.Settings.canDrawOverlays(this)) {
+        slowest = currentRate()
+        fastest = slowest
+        val hold = rateToHold(spec, maxOf(rateBefore, currentRate()))
+        rateBefore = 0
+        if ((used.keepScreenOn || hold != null) && android.provider.Settings.canDrawOverlays(this)) {
             val keepOn = if (used.keepScreenOn) WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON else 0
             val params = overlayParams(1, 1, keepOn or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
-            // Phones slow the screen down to save power, and the video can't have more frames than the screen.
-            // Not when following the screen: a game picks the rate that suits it, and 144 Hz would make 120 fps stutter.
-            if (spec.fps > 60 && !spec.everyFrame) params.preferredRefreshRate = spec.fps.toFloat()
+            if (hold != null) params.preferredRefreshRate = hold.toFloat()
             awake = View(this).also { windows.addView(it, params) }
         }
         if (used.shakeToStop) {
@@ -256,6 +265,9 @@ class RecorderService : Service() {
         val e = engine ?: return
         val now = state as? State.Recording ?: return
         Status.flow.value = now.copy(lengthMs = e.lengthMs, bytes = e.bytes)
+        val rate = currentRate()
+        slowest = minOf(slowest, rate)
+        fastest = maxOf(fastest, rate)
         val free = StatFs(Environment.getExternalStorageDirectory().path).availableBytes
         when {
             used.maxMinutes > 0 && e.lengthMs >= used.maxMinutes * 60_000L -> stopRecording()
@@ -387,7 +399,7 @@ class RecorderService : Service() {
     }
 
     private fun doneNotification(uri: Uri, fps: Int?) = NotificationCompat.Builder(this, CHANNEL_DONE).setSmallIcon(R.drawable.ic_film).setColor(used.ballColor)
-        .setContentTitle("Recording saved").setContentText(if (fps == null) "Tap to watch" else "$fps fps on average. Tap to watch.").setAutoCancel(true)
+        .setContentTitle("Recording saved").setContentText(resultText(fps, slowest, fastest) ?: "Tap to watch").setAutoCancel(true)
         .setContentIntent(PendingIntent.getActivity(this, 3, Library.playIntent(uri), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         .addAction(R.drawable.ic_film, "Share", PendingIntent.getActivity(this, 4, Library.shareIntent(uri), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         .build()

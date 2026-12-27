@@ -36,6 +36,9 @@ fun Context.screenRate(): Int {
         .maxOfOrNull { it.refreshRate }?.roundToInt() ?: 60
 }
 
+/** The refresh rate the screen runs at right now. */
+fun Context.currentRate(): Int = getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY).refreshRate.roundToInt()
+
 fun overlayParams(width: Int, height: Int, flags: Int) = WindowManager.LayoutParams(
     width, height, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
     flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,

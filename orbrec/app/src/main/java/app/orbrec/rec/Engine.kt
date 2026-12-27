@@ -69,7 +69,8 @@ class Engine(
             display = projection.createVirtualDisplay(
                 "OrbRec", spec.width, spec.height, dpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, null,
             ) ?: throw IllegalStateException("Android gave no access to the screen")
-            videoThread = thread(name = "video") { guard { drainVideo() } }
+            // A heavy game would otherwise keep this thread waiting, and the encoder loses pictures meanwhile.
+            videoThread = thread(name = "video", priority = Thread.MAX_PRIORITY) { guard { drainVideo() } }
             if (sound != null) soundThread = thread(name = "sound", priority = Thread.MAX_PRIORITY) { recordSound(sound) }
         } catch (e: Exception) {
             running = false

@@ -142,6 +142,21 @@ class SoundPacer(private val sampleRate: Int) {
 fun averageFps(pictures: Int, first: Long, last: Long): Int? =
     if (pictures < 2 || last - first < 500_000) null else ((pictures - 1) * 1_000_000.0 / (last - first)).roundToInt()
 
+/**
+ * The refresh rate to ask the screen for while recording, or null to leave it alone. The video can't have more
+ * pictures than the screen shows, and phones like to slow down once another app is involved.
+ * When following the screen it keeps the rate from before: a higher one would be wrong too, because a game
+ * that is made for 120 often drops to 72 on a screen forced to 144.
+ */
+fun rateToHold(spec: VideoSpec, before: Int): Int? = (if (spec.everyFrame) before else spec.fps).takeIf { it > 60 }
+
+/** Says what was captured, next to what the screen showed at most. */
+fun resultText(fps: Int?, slowest: Int, fastest: Int): String? {
+    if (fps == null) return null
+    val screen = if (slowest == fastest) "$fastest Hz" else "$slowest to $fastest Hz"
+    return "$fps fps on average, screen at $screen"
+}
+
 /** Changes the loudness of 16 bit samples without wrapping around when it gets too loud. */
 fun amplify(samples: ShortArray, count: Int, percent: Int) {
     if (percent == 100) return
