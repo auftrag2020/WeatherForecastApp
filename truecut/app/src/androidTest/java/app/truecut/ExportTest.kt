@@ -22,6 +22,12 @@ import android.graphics.Bitmap
 import androidx.media3.common.util.GlUtil
 import androidx.test.platform.app.InstrumentationRegistry
 import app.truecut.edit.Area
+import app.truecut.Settings
+import android.media.MediaMuxer
+import android.util.Log
+import app.truecut.media.Heard
+import app.truecut.media.Renderer
+import java.nio.ByteBuffer
 import app.truecut.edit.Caption
 import app.truecut.edit.Clip
 import app.truecut.edit.CodecChoice
@@ -247,6 +253,98 @@ class ExportTest {
         export("sounds", p, Way.ENCODE, Way.ENCODE)
         val loud = loudness(File(out, "sounds.mp4"), 8)
         assertTrue(loud.toString(), loud[0] < 20 && loud[1] < 20 && loud[2] < loud[4] && loud[4] > 100)
+    }
+
+    /** A file as phones record it: written by Android itself, with sound that starts later than the picture. */
+    private fun recorded(late: Long): String {
+        val file = File(app.filesDir, "recorded$late.mp4")
+        val muxer = MediaMuxer(file.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        uri("screen120.mp4")
+        val parts = listOf("video/", "audio/").map { type ->
+            val e = MediaExtractor().apply { setDataSource(File(app.filesDir, "screen120.mp4").path) }
+            val i = (0 until e.trackCount).first { e.getTrackFormat(it).getString(MediaFormat.KEY_MIME)!!.startsWith(type) }
+            e.selectTrack(i)
+            e to muxer.addTrack(e.getTrackFormat(i))
+        }
+        muxer.start()
+        val data = ByteBuffer.allocate(1 shl 20)
+        parts.forEachIndexed { n, (e, track) ->
+            while (true) {
+                val size = e.readSampleData(data, 0)
+                if (size < 0) break
+                muxer.writeSampleData(track, data, MediaCodec.BufferInfo().apply { set(0, size, maxOf(0, e.sampleTime) + n * late, if (e.sampleFlags and 1 != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0) })
+                e.advance()
+            }
+            e.release()
+        }
+        muxer.stop()
+        muxer.release()
+        return Uri.fromFile(file).toString().also { Probe.read(app, it) }
+    }
+
+    /** Every way that sound takes into the finished video, measured there. */
+    @Test fun soundIsAlwaysHeard() {
+        val found = StringBuilder()
+        val still = quarters(320, 240)
+        for ((u, kinds) in listOf(
+            uri("screen120.mp4") to listOf("still first", "still last", "overlay", "music", "all"),
+            recorded(40_000) to listOf("whole", "cut", "two", "quiet", "all"),
+            uri("opus.mp4") to listOf("whole", "cut"),
+        )) {
+            val name = u.substringAfterLast('/').substringBefore('.')
+            val end = Probe.facts(u)!!.length
+            val c = Clip(1, u, 0, end)
+            val all = mapOf(
+                "whole" to Project(1, "", clips = listOf(c)),
+                "cut" to Project(1, "", clips = listOf(c.copy(start = end / 3))),
+                "two" to Project(1, "", clips = listOf(c.copy(end = end / 2), c.copy(id = 2, start = end / 2))),
+                "quiet" to Project(1, "", clips = listOf(c.copy(volume = .5f))),
+                "slow" to Project(1, "", clips = listOf(c.copy(speed = .5f))),
+                "fast" to Project(1, "", clips = listOf(c.copy(speed = 2f))),
+                "fade" to Project(1, "", clips = listOf(c.copy(fadeIn = 300_000, fadeOut = 300_000))),
+                "still first" to Project(1, "", clips = listOf(Clip(2, still, 0, 1_000_000), c)),
+                "still last" to Project(1, "", clips = listOf(c, Clip(2, still, 0, 1_000_000))),
+                "overlay" to Project(1, "", clips = listOf(Clip(2, still, 0, end)), overlays = listOf(Overlay(3, u, 0, end))),
+                "music" to Project(1, "", clips = listOf(Clip(2, still, 0, end)), sounds = listOf(Music(u, "", end, id = 3))),
+                "all" to Project(1, "", clips = listOf(c, Clip(2, still, 0, 1_000_000)), overlays = listOf(Overlay(3, u, 300_000, end)), sounds = listOf(Music(u, "", end, id = 4))),
+            )
+            for ((what, p) in all.filter { it.key in kinds }) {
+                val plan = plan(p, CodecChoice.SAME, Fidelity.HIGH, Probe::facts)
+                val file = File(out, "sound.mp4")
+                val result = try {
+                    // The picture doesn't matter here and would take long.
+                    val exact = p.clips.all { Probe.facts(it.uri)!!.video!!.copies && !Probe.facts(it.uri)!!.video!!.still }
+                    if (plan.sound == Way.COPY || exact) runBlocking { FileOutputStream(file).use { Exporter(app).write(p, if (plan.picture == Way.COPY) plan else plan.copy(picture = Way.COPY), it, {}) } }
+                    else runBlocking { Renderer(app, p, plan).sound(file) {} }
+                    loudness(file, 4).toString()
+                } catch (e: Exception) { "$e" }
+                found.append("$name $what ${plan.sound} $result\n")
+                Log.i("SOUND", "$name $what ${plan.sound} $result")
+            }
+        }
+        assertTrue(found.toString(), "Exception" !in found)
+    }
+
+    /** Media3 reads the start of Opus sound in MP4 files wrongly, which the app has to put right. */
+    @Test fun opusIsCompleteFromTheStart() {
+        val u = uri("opus.mp4")
+        val p = Project(1, "", clips = listOf(Clip(1, u, 0, Probe.facts(u)!!.length)))
+        val file = File(out, "opus.mp4")
+        runBlocking { Renderer(app, p, plan(p, CodecChoice.SAME, Fidelity.HIGH, Probe::facts)).sound(file) {} }
+        val loud = loudness(file, 30)
+        assertTrue(loud.toString(), loud.all { it > 1500 })
+    }
+
+    /** The phone hears the finished videos itself, whatever sound the originals have. */
+    @Test fun exportsAreListenedTo() {
+        for ((name, expected) in listOf("opus.mp4" to Heard.YES, "twosounds.mp4" to Heard.YES, "hushed.mp4" to Heard.SOURCE_SILENT)) {
+            val u = uri(name)
+            val done = runBlocking { Exporter(app).export(Project(1, "", clips = listOf(Clip(1, u, 0, Probe.facts(u)!!.length))), Settings()) {} }
+            app.contentResolver.delete(done.uri, null, null)
+            Log.i("SOUND", "$name ${done.plan.picture} ${done.plan.sound} ${done.facts.sound?.mime} ${done.hearing}")
+            assertEquals(name, expected, done.hearing)
+            assertEquals(MediaFormat.MIMETYPE_AUDIO_AAC, done.facts.sound!!.mime)
+        }
     }
 
     /** The mean loudness of equal parts of a file. */

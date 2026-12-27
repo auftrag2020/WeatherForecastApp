@@ -63,6 +63,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
@@ -147,6 +148,9 @@ fun EditorScreen(m: EditorModel, s: Settings, preview: Preview, act: EditorActio
     var opening by remember { mutableStateOf<Panel?>(null) }
     var panel by remember(m.selected) { mutableStateOf(opening).also { opening = null } }
     val snackbar = remember { SnackbarHostState() }
+    // The preview stays the same one, only everything around it goes away. That way the player goes on without a break.
+    var enlarged by rememberSaveable { mutableStateOf(false) }
+    val big = enlarged && plan != null && p.clips.isNotEmpty()
     LaunchedEffect(m.note) {
         val n = m.note ?: return@LaunchedEffect
         val r = snackbar.showSnackbar(n.text, n.action, duration = SnackbarDuration.Long)
@@ -179,7 +183,7 @@ fun EditorScreen(m: EditorModel, s: Settings, preview: Preview, act: EditorActio
         // The bars at the top and bottom leave room for the system themselves.
         contentWindowInsets = WindowInsets(0),
         topBar = {
-            Row(Modifier.statusBarsPadding().fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (!big) Row(Modifier.statusBarsPadding().fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton({ preview.pause(); m.close() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to projects") }
                 IconButton(m::undo, enabled = m.canUndo) { Icon(painterResource(R.drawable.ic_undo), "Undo") }
                 IconButton(m::redo, enabled = m.canRedo) { Icon(painterResource(R.drawable.ic_redo), "Redo") }
@@ -191,7 +195,7 @@ fun EditorScreen(m: EditorModel, s: Settings, preview: Preview, act: EditorActio
     ) { room ->
         Column(Modifier.padding(room).fillMaxSize()) {
             if (m.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-            Box(Modifier.weight(1f).fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.weight(1f).fillMaxWidth().then(if (big) Modifier.background(Color.Black) else Modifier.padding(8.dp)), contentAlignment = Alignment.Center) {
                 val lost = p.files.firstOrNull { it in m.missing }
                 if (lost != null) Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.widthIn(max = 340.dp)) {
                     Text("A file of this project can't be opened any more: ${Probe.name(LocalContext.current, Uri.parse(lost))}. Choose it again to go on.", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -209,20 +213,22 @@ fun EditorScreen(m: EditorModel, s: Settings, preview: Preview, act: EditorActio
                         override fun moved() = m.settle()
                     }, Modifier.fillMaxSize())
                     preview.error?.let { Text(it, Modifier.background(Color(0xcc000000), RoundedCornerShape(8.dp)).padding(12.dp)) }
+                    if (big) BigPreview(m.time, p.length, canvas(p, Probe::facts).let { (w, h) -> w > h }, preview, ::seek) { enlarged = false }
                 }
                 // Here it covers neither the timeline nor the tools.
                 SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
             }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (!big) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("${clock(m.time)} / ${clock(p.length)}", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 IconButton({ if (preview.playing) preview.pause() else preview.play() }, enabled = plan != null) {
                     if (preview.playing) Icon(painterResource(R.drawable.ic_pause), "Pause") else Icon(Icons.Filled.PlayArrow, "Play", Modifier.size(32.dp))
                 }
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
+                    IconButton({ m.settle(); m.selected = null; enlarged = true; preview.play() }, enabled = plan != null && p.clips.isNotEmpty() && m.recording == null) { Icon(painterResource(R.drawable.ic_fullscreen), "Full screen") }
                     TextButton(act::pickVideos) { Icon(Icons.Filled.Add, null, Modifier.size(18.dp)); Text("Clip") }
                 }
             }
-            if (!typing) Timeline(
+            if (!typing && !big) Timeline(
                 p, m.time, m.selected, { Probe.facts(it)?.video }, { Probe.facts(it)?.length ?: 0 }, plan?.exact == true || plan?.pictureReasons?.all { "copy points" in it } == true,
                 object : TimelineActions {
                     override fun scrub(time: Long) = seek(time)
@@ -246,7 +252,7 @@ fun EditorScreen(m: EditorModel, s: Settings, preview: Preview, act: EditorActio
                 },
                 Modifier.height(timelineHeight(p)),
             )
-            Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+            if (!big) Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.navigationBarsPadding().imePadding().padding(vertical = 8.dp)) {
                     val clip = m.clip
                     val caption = m.caption

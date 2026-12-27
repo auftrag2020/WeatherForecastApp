@@ -1,5 +1,9 @@
 package app.truecut.media
 
+import androidx.media3.transformer.Codec
+import androidx.media3.container.OpusUtil
+import androidx.media3.common.Format
+import android.media.metrics.LogSessionId
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Matrix
@@ -232,7 +236,7 @@ class Renderer(private val context: Context, private val project: Project, priva
                 // Slow phones can need longer than the usual 25 seconds before the first large picture is done.
                 .setMaxDelayBetweenMuxerSamplesMs(120_000)
                 // Clips can come from anywhere. When the phone's first decoder refuses one, another may still take it.
-                .setAssetLoaderFactory(DefaultAssetLoaderFactory(context, DefaultDecoderFactory.Builder(context).setEnableDecoderFallback(true).build(), Clock.DEFAULT, null))
+                .setAssetLoaderFactory(DefaultAssetLoaderFactory(context, Decoders(DefaultDecoderFactory.Builder(context).setEnableDecoderFallback(true).build()), Clock.DEFAULT, null))
                 .apply(settings).build()
             val watch = launch {
                 val holder = ProgressHolder()
@@ -260,6 +264,24 @@ class Renderer(private val context: Context, private val project: Project, priva
         /** The most the phone's encoders accept. More than that makes some of them fail. */
         fun highestBitrate(mime: String): Int = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { it.isEncoder && mime in it.supportedTypes.map(String::lowercase) }
             .maxByOrNull { it.isHardwareAccelerated }?.let { info: MediaCodecInfo -> info.getCapabilitiesForType(mime).videoCapabilities?.bitrateRange?.upper } ?: Int.MAX_VALUE
+    }
+}
+
+/**
+ * MP4 files store how much of an Opus sound's start to skip with its two bytes the other way round than Media3 (1.11.2) reads
+ * them. Then the sound of every clip would start and end about a third of a second too early or late.
+ */
+private class Decoders(private val made: Codec.DecoderFactory) : Codec.DecoderFactory by made {
+    override fun createForAudioDecoding(format: Format, logSessionId: LogSessionId?): Codec {
+        val header = format.initializationData.firstOrNull()
+        // Version 0 is what MP4 files have there. In other files it is 1, and the order is right.
+        if (format.sampleMimeType != MimeTypes.AUDIO_OPUS || header == null || header.size < 19 || header[8] != 0.toByte()) return made.createForAudioDecoding(format, logSessionId)
+        val right = header.copyOf().also { it[8] = 1; it[10] = header[11]; it[11] = header[10] }
+        // The rate and the gain are stored the same way.
+        for (i in 0..3) right[12 + i] = header[15 - i]
+        right[16] = header[17]
+        right[17] = header[16]
+        return made.createForAudioDecoding(format.buildUpon().setInitializationData(OpusUtil.buildInitializationData(right)).build(), logSessionId)
     }
 }
 

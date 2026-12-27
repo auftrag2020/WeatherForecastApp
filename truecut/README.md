@@ -12,6 +12,7 @@ Edits videos on an Android phone (Android 10 or newer) without lowering their re
 - **Text and stickers:** 38 fonts, any colour, outline, background, animations such as a typewriter, and emoji as stickers.
 - **Looks:** filters, brightness, contrast, saturation, warmth, dark corners, slow zooms and pans, and nine transitions.
 - **Shape:** common aspect ratios, with black, coloured or blurred bars, or filled.
+- **Preview:** exactly what will be exported, also over the whole screen.
 - **Sound:** any number of songs, sounds from other videos and voice recordings, each with its own time, volume and fading.
 
 ## How the quality is kept
@@ -22,6 +23,7 @@ Edits videos on an Android phone (Android 10 or newer) without lowering their re
   another aspect ratio, or joining clips of different formats. Then the video keeps its resolution, frame rate, HDR and codec, and gets 1.5 times the original bitrate
   (adjustable). A badge in the editor always shows which of the two applies, and the export screen says why.
 - **Sound is decided separately:** music or a new volume only re-encode the sound, and the picture is still copied.
+- **Sound that plays everywhere:** only AAC is copied. Opus and AMR become AAC, because many galleries play them without sound. After each export the app listens to the new video with the phone's own decoder and says so when nothing can be heard.
 - **Aspect ratio:** the clips can be shown whole, with black bars, or fill the new shape and lose their edges. Neither scales the
   largest clip, except where bars around it would make a picture larger than phones can encode.
 - After each export the finished file is read again and compared with the original.
@@ -50,6 +52,7 @@ Edits videos on an Android phone (Android 10 or newer) without lowering their re
 - `media/Renderer.kt`: encodes with [Media3 Transformer](https://developer.android.com/media/media3/transformer). `media/Exporter.kt` puts it all together.
 - `edit/Layers.kt`: overlays, animations, transitions and filters. `media/Painter.kt` draws them, the same way for preview and export.
 - `media/VideoLayer.kt`: video overlays and blurred bars in the export. `media/Pictures.kt`: the app's copies of pictures.
+- `media/Hearing.kt`: checks whether something can be heard. `ui/BigPreview.kt`: the full-screen preview.
 - `Player.kt`: preview. `ExportService.kt`: exports in the background. `EditorModel.kt`: the open project, undo and saving.
 - `assets/fonts/`: the fonts for texts, all under the SIL Open Font License or the Apache License, with their licences.
 - `ui/`: Jetpack Compose screens.

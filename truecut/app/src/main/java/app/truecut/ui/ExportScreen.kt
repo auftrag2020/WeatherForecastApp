@@ -45,6 +45,7 @@ import app.truecut.edit.codecLabel
 import app.truecut.edit.differences
 import app.truecut.edit.fpsLabel
 import app.truecut.edit.onKeyframe
+import app.truecut.media.Heard
 import kotlin.math.roundToInt
 
 interface ExportActions {
@@ -67,7 +68,7 @@ fun ExportScreen(p: Project, plan: ExportPlan, s: Settings, state: ExportState, 
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
             when (state) {
-                is ExportState.Done -> Finished(state.result.plan, state.result.facts, p, facts)
+                is ExportState.Done -> Finished(state.result.plan, state.result.facts, state.result.hearing, p, facts)
                 else -> Overview(p, plan, s, facts, state is ExportState.Idle || state is ExportState.Failed, act)
             }
             if (state is ExportState.Failed) Text(state.message, Modifier.padding(4.dp, 20.dp), MaterialTheme.colorScheme.error)
@@ -138,9 +139,15 @@ private fun Overview(p: Project, plan: ExportPlan, s: Settings, facts: (String) 
 }
 
 @Composable
-private fun Finished(plan: ExportPlan, made: MediaFacts, p: Project, facts: (String) -> MediaFacts?) {
+private fun Finished(plan: ExportPlan, made: MediaFacts, hearing: Heard, p: Project, facts: (String) -> MediaFacts?) {
     val v = made.video ?: return
-    val problems = differences(plan, v)
+    val problems = differences(plan, v) + listOfNotNull(
+        when (hearing) {
+            Heard.LOST -> "The phone can't hear any sound in the new video, although the original has some."
+            Heard.SOURCE_SILENT -> "The new video is silent, because the sound of the original is silent too."
+            else -> null
+        },
+    )
     if (problems.isEmpty()) Headline(Exact, "Your video is ready", if (plan.exact) "An exact copy of the original picture. It is in your gallery, in Movies/TrueCut." else "Checked after the export: resolution and frame rate are as planned. It is in your gallery, in Movies/TrueCut.")
     else Headline(Encoded, "Ready, but not as planned", problems.joinToString(" "))
     val before = p.clips.mapNotNull { facts(it.uri)?.video?.takeIf { v -> !v.still } }.maxByOrNull { it.width.toLong() * it.height } ?: return
@@ -152,6 +159,8 @@ private fun Finished(plan: ExportPlan, made: MediaFacts, p: Project, facts: (Str
         Both("Frame rate", "${fpsLabel(before.fps)} fps", "${fpsLabel(v.fps)} fps")
         Both("Codec", codecLabel(before.mime), codecLabel(v.mime))
         Both("Bitrate", mbits(before.bitrate), mbits(v.bitrate))
+        val sound = p.clips.any { facts(it.uri)?.sound != null }
+        Both("Sound", if (!sound) "none" else if (hearing == Heard.SOURCE_SILENT) "silent" else "yes", when (hearing) { Heard.YES -> "yes, checked"; Heard.NOTHING_THERE -> "none"; else -> "silent" })
         if (before.hdr) Both("HDR", "yes", if (v.hdr) "yes" else "no")
     }
 }
