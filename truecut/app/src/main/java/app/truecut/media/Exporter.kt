@@ -19,7 +19,10 @@ import java.io.IOException
 import java.util.UUID
 
 /** What came out, read back from the finished file. */
-class Exported(val uri: Uri, val plan: ExportPlan, val facts: MediaFacts)
+class Exported(val uri: Uri, val plan: ExportPlan, val facts: MediaFacts, val hearing: Heard = Heard.YES)
+
+/** What the phone itself hears in the finished video. */
+enum class Heard { YES, NOTHING_THERE, SOURCE_SILENT, LOST }
 
 class Exporter(private val context: Context) {
     private val folder = File(context.cacheDir, "export")
@@ -29,23 +32,46 @@ class Exporter(private val context: Context) {
         folder.deleteRecursively()
         folder.mkdirs()
         project.files.forEach { Probe.read(context, it) }
-        val plan = plan(project, settings.codec, settings.fidelity, Probe::facts)
+        var plan = plan(project, settings.codec, settings.fidelity, Probe::facts)
         // Rendered tracks are written once on their own and once into the finished file.
         val needed = plan.estimatedBytes * (if (plan.picture == Way.ENCODE) 2 else 1) + 50_000_000
         if (StatFs(folder.path).availableBytes < needed) throw IOException("The phone needs about ${needed / 1_000_000} MB of free space for this video")
 
         val (uri, output) = Library.create(context, settings.filePrefix.ifBlank { project.name })
         try {
+            var hearing = Heard.YES
             output.use { file ->
-                FileOutputStream(file.fileDescriptor).use { write(project, plan, it, progress) { ensureActive() } }
+                FileOutputStream(file.fileDescriptor).use {
+                    write(project, plan, it, progress) { ensureActive() }
+                    hearing = hear(project, plan, uri)
+                    // The phone can't play the original sound data in the new file. Encoded by the phone itself it can.
+                    if (hearing == Heard.LOST && plan.sound == Way.COPY) {
+                        it.channel.truncate(0)
+                        it.channel.position(0)
+                        plan = plan.copy(sound = Way.ENCODE, soundReasons = listOf("The phone could not play the copied sound"))
+                        write(project, plan, it, progress) { ensureActive() }
+                        hearing = hear(project, plan, uri)
+                    }
+                }
             }
             val facts = Probe.read(context, uri.toString()).facts
             Library.publish(context, uri)
-            Exported(uri, plan, facts)
+            Exported(uri, plan, facts, hearing)
         } catch (e: Throwable) {
             Library.delete(context, uri)
             throw e
         } finally { folder.deleteRecursively() }
+    }
+
+    /** Listens to the finished video, and to its files when nothing can be heard. */
+    private fun hear(project: Project, plan: ExportPlan, uri: Uri): Heard {
+        if (plan.sound == Way.NONE) return Heard.NOTHING_THERE
+        if ((Hearing.peak(context, uri.toString()) ?: 0) >= Hearing.SILENT) return Heard.YES
+        fun loud(file: String, from: Long, to: Long) = Probe.known(file)?.sound != null && (Hearing.peak(context, Probe.source(file), 0, from, to) ?: 0) >= Hearing.SILENT
+        val before = project.clips.any { it.volume > 0f && loud(it.uri, it.start, it.end) } ||
+            project.overlays.any { it.volume > 0f && it.opacity > 0f && it.start < project.length && loud(it.uri, it.from, it.from + it.end - it.start) } ||
+            project.sounds.any { it.volume > 0f && it.start < project.length && loud(it.uri, it.from, it.length) }
+        return if (before) Heard.LOST else Heard.SOURCE_SILENT
     }
 
     /** Copies what can be copied, renders the rest, and puts both together. */

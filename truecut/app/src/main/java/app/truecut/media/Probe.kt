@@ -37,6 +37,8 @@ class Media(
     val facts: MediaFacts, val video: Format?, val sound: Format?,
     /** Where the data is read from, when that is not the file itself. */
     val source: String? = null,
+    /** All sounds in the file. */
+    val sounds: List<Format> = listOfNotNull(sound),
 ) {
     /** Sound data at the start of some files only warms up the decoder and is not part of the video's time. */
     val soundDelay: Long get() = sound?.let { if (it.encoderDelay > 0 && it.sampleRate > 0) it.encoderDelay * 1_000_000L / it.sampleRate else 0 } ?: 0
@@ -45,6 +47,7 @@ class Media(
 /** Reads what a video contains from its headers, without decoding or reading the whole file. */
 object Probe {
     private val known = ConcurrentHashMap<String, Media>()
+    private val STORABLE = listOf(MimeTypes.AUDIO_AAC, MimeTypes.AUDIO_OPUS, MimeTypes.AUDIO_AMR_NB, MimeTypes.AUDIO_AMR_WB)
 
     fun known(uri: String): Media? = known[uri]
     fun facts(uri: String): MediaFacts? = known[uri]?.facts
@@ -60,27 +63,38 @@ object Probe {
         val copy = repaired(context, uri)
         if (!copy.exists()) {
             val (media, direct) = probe(context, Uri.parse(uri))
-            if (direct) return media
-            repair(context, uri, media, copy)
+            val track = if (media.sounds.size > 1) loudest(context, uri, media.sounds.size) else 0
+            if (direct && track == 0) return media
+            // Everything that reads the file takes its first sound, so a file with another one in front gets a copy without that.
+            val new = Media(media.facts, media.video, media.sounds.getOrNull(track), sounds = media.sounds)
+            if (direct && (media.video != null && !media.facts.video!!.copies || new.sound?.sampleMimeType !in STORABLE)) return media
+            repair(context, uri, new, copy, track)
         }
         val source = Uri.fromFile(copy).toString()
         val media = probe(context, Uri.fromFile(copy)).first
         return Media(media.facts, media.video, media.sound, source)
     }
 
+    /** Some recorders store several sounds, like the microphone and the phone, and one of them can be silent. */
+    private fun loudest(context: Context, uri: String, count: Int): Int {
+        if (Hearing.tracks(context, uri) != count) return 0
+        // The first one stays unless nothing can be heard in it.
+        return (0 until count).firstOrNull { (Hearing.peak(context, uri, it) ?: 0) >= Hearing.SILENT } ?: 0
+    }
+
     /**
      * Live recordings, streams and downloads often say neither how long they are nor where their complete pictures are, so
      * they can't be cut. Their data is put into a proper MP4 as it is, without encoding, and the app works with that file.
      */
-    private fun repair(context: Context, uri: String, media: Media, copy: File) {
+    private fun repair(context: Context, uri: String, media: Media, copy: File, soundTrack: Int = 0) {
         val video = media.video
-        if (video != null && !media.facts.video!!.copies || media.sound != null && !media.facts.sound!!.copies)
+        if (video != null && !media.facts.video!!.copies || media.sound != null && media.sound.sampleMimeType !in STORABLE)
             throw IOException("This file has no index, and its format (${listOfNotNull(video, media.sound).joinToString { codecLabel(it.sampleMimeType ?: "") }}) can't be repaired")
         copy.parentFile!!.mkdirs()
         val new = File(copy.path + ".new")
         try {
             fun track(f: Format, delay: Long) = CopyTrack(f, listOf(Piece(uri, 0, Long.MAX_VALUE, 0, delay = delay)))
-            FileOutputStream(new).use { Copier.write(context, it, video?.let { v -> track(v, 0) }, media.sound?.let { a -> track(a, 0) }, media.facts.video?.rotation ?: 0, 0) {} }
+            FileOutputStream(new).use { Copier.write(context, it, video?.let { v -> track(v, 0) }, media.sound?.let { a -> track(a, 0) }, media.facts.video?.rotation ?: 0, 0, soundTrack) {} }
             if (!new.renameTo(copy)) throw IOException("The repaired video could not be saved")
         } finally { new.delete() }
     }
@@ -145,14 +159,15 @@ object Probe {
         // Broken headers leave the format open; such a file could not be exported.
         val tracks = out.tracks.values.filter { it.format != null }
         val video = tracks.firstOrNull { it.type == C.TRACK_TYPE_VIDEO }?.format
-        val sound = tracks.firstOrNull { it.type == C.TRACK_TYPE_AUDIO }?.format
+        val sounds = tracks.filter { it.type == C.TRACK_TYPE_AUDIO }.map { it.format!! }
+        val sound = sounds.firstOrNull()
         val map = out.seekMap
         val length = map?.durationUs ?: C.TIME_UNSET
         if (video == null && sound == null) throw IOException("This file has no video or sound this app can read")
         if (video != null && (video.width <= 0 || video.height <= 0)) throw IOException("This video says nothing about its size, so it can't be edited")
         // Music only has to be played from a start, so there guessing is good enough.
         val direct = length != C.TIME_UNSET && length > 0 && (video == null || indexed && map!!.isSeekable)
-        return Media(facts(video, sound, if (direct) length else 1, size, map ?: SeekMap.Unseekable(C.TIME_UNSET)), video, sound) to direct
+        return Media(facts(video, sound, if (direct) length else 1, size, map ?: SeekMap.Unseekable(C.TIME_UNSET)), video, sound, sounds = sounds) to direct
     }
 
     private fun facts(video: Format?, sound: Format?, length: Long, size: Long, map: SeekMap): MediaFacts {
@@ -171,7 +186,8 @@ object Probe {
             sound?.let { a ->
                 SoundFacts(
                     a.sampleMimeType ?: "", a.sampleRate, a.channelCount, soundRate, key(a) + "${a.sampleRate} ${a.channelCount}",
-                    a.sampleMimeType in listOf(MimeTypes.AUDIO_AAC, MimeTypes.AUDIO_OPUS, MimeTypes.AUDIO_AMR_NB, MimeTypes.AUDIO_AMR_WB),
+                    // Opus and AMR fit into an MP4 too, but many galleries and messengers play such a video without sound.
+                    a.sampleMimeType == MimeTypes.AUDIO_AAC,
                 )
             },
         )

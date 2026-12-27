@@ -24,10 +24,13 @@ class CopyTrack(val format: Format, val pieces: List<Piece>)
 object Copier {
     private const val SMALLEST_BUFFER = 1 shl 20
 
+    /** Shorter than one block of sound, which nobody can notice. */
+    private const val LATE = 22_000L
+
     private class Sample(val data: ByteBuffer, val time: Long, val flags: Int)
 
     /** Reads one track's pieces one after the other. */
-    private class Reader(private val context: Context, private val type: String, private val pieces: List<Piece>) {
+    private class Reader(private val context: Context, private val type: String, private val pieces: List<Piece>, private val track: Int = 0) {
         private var index = -1
         private var extractor: MediaExtractorCompat? = null
         private var buffer = ByteBuffer.allocateDirect(SMALLEST_BUFFER)
@@ -47,7 +50,9 @@ object Copier {
                 // Pictures are stored in decoding order. Everything after the first one past the end may need pictures that are cut off.
                 if (size < 0 || time >= piece.end) { close(); continue }
                 if (time < piece.start) { e.advance(); continue }
-                val out = piece.at + if (piece.speed == 1f) time - piece.start else ((time - piece.start) / piece.speed.toDouble()).roundToLong()
+                var out = piece.at + if (piece.speed == 1f) time - piece.start else ((time - piece.start) / piece.speed.toDouble()).roundToLong()
+                // A sound that starts a few milliseconds in needs a special entry in the file, which some players stumble over.
+                if (sound && last < 0 && out < LATE) out = 0
                 // Where two pieces of sound meet, their last and first bits can fall on the same moment.
                 if (sound && out <= last) { e.advance(); continue }
                 if (size > buffer.capacity()) buffer = ByteBuffer.allocateDirect((size * 3 / 2).toInt())
@@ -65,7 +70,7 @@ object Copier {
             val piece = pieces.getOrNull(++index) ?: return false
             extractor = MediaExtractorCompat(context).also { e ->
                 e.setDataSource(context, Uri.parse(Probe.source(piece.uri)), null)
-                val track = (0 until e.trackCount).first { e.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith(type) == true }
+                val track = (0 until e.trackCount).filter { e.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith(type) == true }[track]
                 e.selectTrack(track)
                 if (piece.start > 0) e.seekTo(piece.start, MediaExtractorCompat.SEEK_TO_PREVIOUS_SYNC)
             }
@@ -76,9 +81,9 @@ object Copier {
     }
 
     /** Blocking. [rotation] is what a player turns the picture by. [progress] gets values from 0 to 1 and may throw to stop. */
-    fun write(context: Context, output: FileOutputStream, video: CopyTrack?, sound: CopyTrack?, rotation: Int, length: Long, progress: (Float) -> Unit) {
+    fun write(context: Context, output: FileOutputStream, video: CopyTrack?, sound: CopyTrack?, rotation: Int, length: Long, soundTrack: Int = 0, progress: (Float) -> Unit) {
         val tracks = listOfNotNull(video, sound)
-        val readers = tracks.map { Reader(context, if (it === video) "video/" else "audio/", it.pieces) }
+        val readers = tracks.map { Reader(context, if (it === video) "video/" else "audio/", it.pieces, if (it === sound) soundTrack else 0) }
         try {
             val muxer = Mp4Muxer.Builder(SeekableMuxerOutput.of(output)).setSampleBatchingEnabled(true).setSampleCopyingEnabled(true).build()
             muxer.use {

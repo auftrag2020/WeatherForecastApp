@@ -162,6 +162,23 @@ class AppTest {
         assertTrue(m.project!!.clips[0].end in listOf(500_000L, 1_000_000L))
     }
 
+    @Test fun previewFillsTheScreen() {
+        editor()
+        compose.onNodeWithContentDescription("Clip 1").performClick()
+        compose.onNodeWithContentDescription("Full screen").performClick()
+        compose.waitForIdle()
+        assertEquals(null, m.selected)
+        compose.onNodeWithText("Export").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Timeline").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Preview").assertExists()
+        shot("fullscreen")
+        compose.onNodeWithContentDescription("Place in the video").performTouchInput { click(center) }
+        assertEquals(m.project!!.length / 2f, m.time.toFloat(), m.project!!.length / 10f)
+        compose.onNodeWithContentDescription("Leave full screen").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Export").assertExists()
+    }
+
     @Test fun undoAndRedo() {
         editor()
         compose.onNodeWithContentDescription("Clip 1").performClick()
