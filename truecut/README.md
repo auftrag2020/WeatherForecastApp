@@ -53,3 +53,10 @@ Edits videos on an Android phone (Android 10 or newer) without lowering their re
 - `Player.kt`: preview. `ExportService.kt`: exports in the background. `EditorModel.kt`: the open project, undo and saving.
 - `assets/fonts/`: the fonts for texts, all under the SIL Open Font License or the Apache License, with their licences.
 - `ui/`: Jetpack Compose screens.
+
+## New versions
+
+Android only installs an update that is signed with the same key as the installed app. The key is not in this public repository.
+So for each new version, build it with the key and put it into `release/` as `TrueCut-<version>.apk`, instead of the previous one.
+The workflow checks the signature and the version and publishes that file. With the repository secrets `STUNDENBLICK_KEYSTORE_BASE64`
+and `STUNDENBLICK_KEYSTORE_PASSWORD` it signs its own build instead, and `release/` isn't needed.

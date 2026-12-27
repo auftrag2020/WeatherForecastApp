@@ -38,7 +38,7 @@ jobs:
             echo "$KEY" | base64 -d > "$RUNNER_TEMP/signing.p12"
             echo "STUNDENBLICK_KEYSTORE=$RUNNER_TEMP/signing.p12" >> "$GITHUB_ENV"
           else
-            echo "::warning::No signing key: this APK cannot be installed over an earlier version, so it is not published. Add the secrets STUNDENBLICK_KEYSTORE_BASE64 and STUNDENBLICK_KEYSTORE_PASSWORD."
+            echo "No signing key in the repository secrets: the signed APK in truecut/release is published instead."
           fi
 
       - name: Test and build
@@ -54,9 +54,28 @@ jobs:
           name: TrueCut-apk
           path: truecut/TrueCut.apk
 
-      # Only with the lasting key. Android refuses an update that is signed with another key than the installed app.
+      # Android refuses an update that is signed with another key than the installed app, so only the lasting key will do.
+      # Without it here, the APK that was signed elsewhere and committed for exactly this version is taken.
+      - name: Choose the signed APK
+        id: signed
+        run: |
+          version=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)
+          if [ -z "$STUNDENBLICK_KEYSTORE" ]; then
+            if [ ! -f "release/TrueCut-$version.apk" ]; then
+              echo "::warning::There is no signed APK for version $version in truecut/release, so nothing is published."
+              exit 0
+            fi
+            cp "release/TrueCut-$version.apk" TrueCut.apk
+          fi
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          "$tools/apksigner" verify --print-certs TrueCut.apk | grep -q "$LASTING_KEY" || { echo "::error::TrueCut.apk is not signed with the lasting key"; exit 1; }
+          "$tools/aapt2" dump badging TrueCut.apk | grep -q "versionName='$version'" || { echo "::error::TrueCut.apk is not version $version"; exit 1; }
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+        env:
+          LASTING_KEY: b1b41dfcea0fd7fe2b276cc192bfa513ba275e928cb1d88705d7061b3431abd5
+
       - name: Publish "truecut" release
-        if: github.ref == 'refs/heads/main' && env.STUNDENBLICK_KEYSTORE != ''
+        if: github.ref == 'refs/heads/main' && steps.signed.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
