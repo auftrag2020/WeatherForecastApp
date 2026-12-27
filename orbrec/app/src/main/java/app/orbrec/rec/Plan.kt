@@ -4,6 +4,7 @@ import app.orbrec.Codec
 import app.orbrec.Direction
 import app.orbrec.Quality
 import app.orbrec.Settings
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -143,12 +144,55 @@ fun averageFps(pictures: Int, first: Long, last: Long): Int? =
     if (pictures < 2 || last - first < 500_000) null else ((pictures - 1) * 1_000_000.0 / (last - first)).roundToInt()
 
 /**
- * The refresh rate to ask the screen for while recording, or null to leave it alone. The video can't have more
- * pictures than the screen shows, and phones like to slow down once another app is involved.
- * When following the screen it keeps the rate from before: a higher one would be wrong too, because a game
- * that is made for 120 often drops to 72 on a screen forced to 144.
+ * The refresh rate to ask the screen for while recording, or null to leave it alone. [now] is what it runs at,
+ * [rates] is what it can do. A fixed number of frames only looks smooth if the screen shows a multiple of it:
+ * 60 out of 144 means leaving out two pictures here and one there.
+ * When following the screen, it keeps the rate the game had. A rate of 60 may only mean that nothing moved
+ * at that moment, so then the fastest one is better than missing half of the pictures.
  */
-fun rateToHold(spec: VideoSpec, before: Int): Int? = (if (spec.everyFrame) before else spec.fps).takeIf { it > 60 }
+fun rateToHold(spec: VideoSpec, now: Int, rates: List<Int>): Int? {
+    val fastest = maxOf(now, rates.maxOrNull() ?: now)
+    val rate = when {
+        spec.everyFrame -> if (now > 60) now else fastest
+        else -> rates.filter { it >= spec.fps && it % spec.fps == 0 }.minByOrNull { abs(it - now) } ?: fastest
+    }
+    return rate.takeIf { it > 60 || it != now }
+}
+
+/**
+ * Puts pictures back on the even beat of the screen. Android stamps each one with the moment it was handed over,
+ * which wobbles by some milliseconds when the phone is busy, and players turn that into stutter.
+ * All times in microseconds.
+ */
+class FrameSmoother {
+    private var last = -1L
+    private var lastIn = -1L
+    private var phase = 0.0
+    private var wobble = 0.0
+
+    /** [beat] is the time between two pictures of the screen, 0 if unknown. */
+    fun smooth(time: Long, beat: Double): Long {
+        val gap = time - lastIn
+        lastIn = time
+        // Start afresh after a break, and at the start.
+        if (last < 0 || beat <= 0 || gap > 250_000) {
+            phase = time.toDouble()
+            wobble = 0.0
+        } else {
+            val steps = maxOf(1.0, Math.rint((time - phase) / beat))
+            phase += steps * beat
+            val off = time - phase
+            wobble += (abs(off) - wobble) * .05
+            // Follow slowly, because the real beat is never exactly the promised one.
+            phase += off * .1
+            if (abs(off) > 1.5 * beat) phase = time.toDouble()
+        }
+        // Pictures that don't fit the beat at all mean that the screen runs at another one. Then their own times are better.
+        val out = if (wobble > beat * .22) time else phase.toLong()
+        last = maxOf(out, last + 1)
+        return last
+    }
+}
 
 /** Says what was captured, next to what the screen showed at most. */
 fun resultText(fps: Int?, slowest: Int, fastest: Int): String? {

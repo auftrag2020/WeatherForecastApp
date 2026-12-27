@@ -41,6 +41,9 @@ class Engine(
     private var soundThread: Thread? = null
     @Volatile private var running = false
 
+    /** What the screen runs at, for even picture times. 0 while unknown. */
+    @Volatile var screenRate = 0
+
     lateinit var spec: VideoSpec
         private set
 
@@ -54,8 +57,8 @@ class Engine(
 
     private fun now() = System.nanoTime() / 1000
 
-    fun start(screenWidth: Int, screenHeight: Int, dpi: Int) {
-        val (c, s) = Encoders.open(settings, screenWidth, screenHeight)
+    fun start(screenWidth: Int, screenHeight: Int, dpi: Int, screenRates: List<Int>) {
+        val (c, s) = Encoders.open(settings, screenWidth, screenHeight, screenRates)
         codec = c
         spec = s
         try {
@@ -118,6 +121,7 @@ class Engine(
 
     private fun drainVideo() {
         val info = MediaCodec.BufferInfo()
+        val smoother = FrameSmoother()
         // Some phones stamp pictures with another clock. Then the first one tells the difference.
         var shift: Long? = null
         // After left out pictures the next ones can only be read from a complete one on.
@@ -133,7 +137,8 @@ class Engine(
             if (info.size > 0 && !config) {
                 val by = shift ?: clock.shiftFor(info.presentationTimeUs, now()).also { shift = it }
                 // The very first picture can be stamped slightly before the start.
-                val time = info.presentationTimeUs + by
+                val rate = screenRate
+                val time = smoother.smooth(info.presentationTimeUs + by, if (rate > 0) 1_000_000.0 / rate else 0.0)
                 val at = clock.map(time) ?: if (mp4.bytes == 0L && clock.length(now()) < 1_000_000 && clock.map(now()) != null) 0L else null
                 val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
                 if (at == null) needsKey = true

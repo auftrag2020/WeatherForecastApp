@@ -29,11 +29,14 @@ fun Context.screenSize(): Point =
     Point().also { getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY).getRealSize(it) }
 
 /** The fastest refresh rate the screen has at its current size. */
-fun Context.screenRate(): Int {
+fun Context.screenRate(): Int = screenRates().maxOrNull() ?: 60
+
+/** All refresh rates the screen has at its current size. */
+fun Context.screenRates(): List<Int> {
     val display = getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
     val now = display.mode
     return display.supportedModes.filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }
-        .maxOfOrNull { it.refreshRate }?.roundToInt() ?: 60
+        .map { it.refreshRate.roundToInt() }.distinct()
 }
 
 /** The refresh rate the screen runs at right now. */

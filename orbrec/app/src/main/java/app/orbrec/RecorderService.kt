@@ -220,7 +220,7 @@ class RecorderService : Service() {
             val file = Library.create(this, used.filePrefix).also { target = it }
             e = Engine(projection!!, used, file.second.fileDescriptor, main, ::stopRecording)
             val screen = screenSize()
-            e.start(screen.x, screen.y, resources.configuration.densityDpi)
+            e.start(screen.x, screen.y, resources.configuration.densityDpi, screenRates())
         } catch (e: Exception) {
             return fail(e)
         }
@@ -230,8 +230,9 @@ class RecorderService : Service() {
         Status.flow.value = State.Recording(0, 0, false, info)
         foreground(ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
         slowest = currentRate()
+        e.screenRate = slowest
         fastest = slowest
-        val hold = rateToHold(spec, maxOf(rateBefore, currentRate()))
+        val hold = rateToHold(spec, if (rateBefore > 0) rateBefore else currentRate(), screenRates())
         rateBefore = 0
         if ((used.keepScreenOn || hold != null) && android.provider.Settings.canDrawOverlays(this)) {
             val keepOn = if (used.keepScreenOn) WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON else 0
@@ -266,6 +267,7 @@ class RecorderService : Service() {
         val now = state as? State.Recording ?: return
         Status.flow.value = now.copy(lengthMs = e.lengthMs, bytes = e.bytes)
         val rate = currentRate()
+        e.screenRate = rate
         slowest = minOf(slowest, rate)
         fastest = maxOf(fastest, rate)
         val free = StatFs(Environment.getExternalStorageDirectory().path).availableBytes
