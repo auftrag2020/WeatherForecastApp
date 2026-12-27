@@ -5,6 +5,7 @@ import app.orbrec.rec.ShakeDetector
 import app.orbrec.rec.SoundPacer
 import app.orbrec.rec.VideoSpec
 import app.orbrec.rec.amplify
+import app.orbrec.rec.averageFps
 import app.orbrec.rec.videoSize
 import app.orbrec.rec.videoSpecs
 import app.orbrec.rec.resolved
@@ -48,10 +49,21 @@ class PlanTest {
         assertEquals("half the price for the extra frames", 1.5, specs[0].bitrate / specs.first { it.fps == 60 }.bitrate.toDouble(), .01)
     }
 
+    @Test fun followingTheScreenKeepsEveryFrame() {
+        val s = Settings(fps = 0).resolved(144)
+        val specs = videoSpecs(s, 1080, 2400)
+        assertTrue(specs.filter { it.fps == 144 }.all { it.everyFrame })
+        assertFalse("fewer than the screen shows means leaving some out", specs.first { it.fps == 120 }.everyFrame)
+        assertFalse(videoSpecs(Settings(fps = 144), 1080, 2400)[0].everyFrame)
+        assertTrue("up to 144 fps" in describe(s, specs[0], specs[0], 1080, 144))
+        assertEquals("120 pictures a second stay 120", 120, averageFps(1201, 50_000, 10_050_000))
+        assertEquals(null, averageFps(1, 0, 0))
+    }
+
     @Test fun maxOverrulesTheOtherChoices() {
         val mine = Settings(resolution = 480, fps = 30, quality = Quality.LOW, bitrate = 4, stereo = false, soundBitrate = 96, sound = false, max = true)
         val s = mine.resolved(120)
-        assertEquals(Settings(resolution = 0, fps = 120, quality = Quality.MAX, bitrate = 0, stereo = true, soundBitrate = 320, sound = false, max = true), s)
+        assertEquals(Settings(resolution = 0, fps = 120, quality = Quality.MAX, bitrate = 0, stereo = true, soundBitrate = 320, sound = false, max = true, everyFrame = true), s)
         val best = videoSpecs(s, 1440, 3120)[0]
         assertEquals(listOf(1440, 3120, 120), listOf(best.width, best.height, best.fps))
         assertEquals("switching it off brings the old choices back", 480, mine.copy(max = false).resolved(120).resolution)

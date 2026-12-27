@@ -17,6 +17,7 @@ class Mp4File(file: FileDescriptor, private var hasSound: Boolean) {
     private var closed = false
     private var waiting = ArrayList<Piece>()
     private var pictures = 0
+    private var firstVideo = -1L
     private var lastVideo = -1L
     private var lastSound = -1L
 
@@ -65,10 +66,16 @@ class Mp4File(file: FileDescriptor, private var hasSound: Boolean) {
         // MP4 needs times that only go up.
         val last = if (isSound) lastSound else lastVideo
         info.presentationTimeUs = maxOf(info.presentationTimeUs, last + 1)
-        if (isSound) lastSound = info.presentationTimeUs else { lastVideo = info.presentationTimeUs; pictures++ }
+        if (isSound) lastSound = info.presentationTimeUs else {
+            lastVideo = info.presentationTimeUs
+            if (pictures++ == 0) firstVideo = lastVideo
+        }
         muxer.writeSampleData(track, data, info)
         bytes += info.size
     }
+
+    @get:Synchronized
+    val averageFps get() = averageFps(pictures, firstVideo, lastVideo)
 
     /** True if there is a playable video in the file. */
     @Synchronized

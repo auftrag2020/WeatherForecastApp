@@ -219,14 +219,15 @@ class RecorderService : Service() {
         }
         engine = e
         val spec = e.spec
-        val info = "${spec.width} × ${spec.height}, ${spec.fps} fps"
+        val info = "${spec.width} × ${spec.height}, ${if (spec.everyFrame) "up to " else ""}${spec.fps} fps"
         Status.flow.value = State.Recording(0, 0, false, info)
         foreground(ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
-        if ((used.keepScreenOn || spec.fps > 60) && android.provider.Settings.canDrawOverlays(this)) {
+        if ((used.keepScreenOn || (spec.fps > 60 && !spec.everyFrame)) && android.provider.Settings.canDrawOverlays(this)) {
             val keepOn = if (used.keepScreenOn) WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON else 0
             val params = overlayParams(1, 1, keepOn or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
             // Phones slow the screen down to save power, and the video can't have more frames than the screen.
-            if (spec.fps > 60) params.preferredRefreshRate = spec.fps.toFloat()
+            // Not when following the screen: a game picks the rate that suits it, and 144 Hz would make 120 fps stutter.
+            if (spec.fps > 60 && !spec.everyFrame) params.preferredRefreshRate = spec.fps.toFloat()
             awake = View(this).also { windows.addView(it, params) }
         }
         if (used.shakeToStop) {
@@ -308,21 +309,21 @@ class RecorderService : Service() {
                     val ok = try { e.stop() } catch (x: Exception) { Log.e(TAG, "Could not finish the video", x); false }
                     try { file.close() } catch (_: java.io.IOException) { }
                     if (ok) Library.publish(this, uri) else Library.delete(this, uri)
-                    main.post { finished(if (ok) uri else null, e.soundWorks) }
+                    main.post { finished(if (ok) uri else null, e.soundWorks, e.averageFps) }
                 }
             }
             else -> {}
         }
     }
 
-    private fun finished(uri: Uri?, soundWorked: Boolean) {
+    private fun finished(uri: Uri?, soundWorked: Boolean, fps: Int?) {
         release()
         Status.flow.value = State.Idle
         Status.saved.value++
         if (uri == null) toast("The recording could not be saved")
         else {
             toast(if (soundWorked) "Recording saved" else "Recording saved without sound, because Android refused access to it")
-            getSystemService(NotificationManager::class.java).notify(ID_DONE, doneNotification(uri))
+            getSystemService(NotificationManager::class.java).notify(ID_DONE, doneNotification(uri, fps))
             if (used.openAfter) try { startActivity(Library.playIntent(uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: android.content.ActivityNotFoundException) { }
         }
         refresh()
@@ -385,8 +386,8 @@ class RecorderService : Service() {
         return b.build()
     }
 
-    private fun doneNotification(uri: Uri) = NotificationCompat.Builder(this, CHANNEL_DONE).setSmallIcon(R.drawable.ic_film).setColor(used.ballColor)
-        .setContentTitle("Recording saved").setContentText("Tap to watch").setAutoCancel(true)
+    private fun doneNotification(uri: Uri, fps: Int?) = NotificationCompat.Builder(this, CHANNEL_DONE).setSmallIcon(R.drawable.ic_film).setColor(used.ballColor)
+        .setContentTitle("Recording saved").setContentText(if (fps == null) "Tap to watch" else "$fps fps on average. Tap to watch.").setAutoCancel(true)
         .setContentIntent(PendingIntent.getActivity(this, 3, Library.playIntent(uri), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         .addAction(R.drawable.ic_film, "Share", PendingIntent.getActivity(this, 4, Library.shareIntent(uri), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         .build()

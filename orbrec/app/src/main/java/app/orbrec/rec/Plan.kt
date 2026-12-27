@@ -8,7 +8,14 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-data class VideoSpec(val codec: Codec, val width: Int, val height: Int, val fps: Int, val bitrate: Int) {
+data class VideoSpec(
+    val codec: Codec, val width: Int, val height: Int, val fps: Int, val bitrate: Int,
+    /**
+     * Take every picture the screen shows, whenever it comes, with [fps] only as the most there can be.
+     * A game that runs at 118 on a 144 Hz screen then gives 118, without repeated or left out pictures.
+     */
+    val everyFrame: Boolean = false,
+) {
     val shortSide get() = min(width, height)
 }
 
@@ -31,7 +38,7 @@ fun videoSize(screenWidth: Int, screenHeight: Int, resolution: Int, direction: D
 /** The settings to record with: fills in what "max" and "like the screen" mean on this phone. */
 fun Settings.resolved(screenRate: Int): Settings {
     val s = if (max) copy(resolution = 0, fps = 0, quality = Quality.MAX, bitrate = 0, stereo = true, soundBitrate = 320) else this
-    return if (s.fps == 0) s.copy(fps = screenRate) else s
+    return if (s.fps == 0) s.copy(fps = screenRate, everyFrame = true) else s
 }
 
 fun bitrate(s: Settings, codec: Codec, width: Int, height: Int, fps: Int): Int {
@@ -56,7 +63,8 @@ fun videoSpecs(s: Settings, screenWidth: Int, screenHeight: Int): List<VideoSpec
     return rates.flatMap { fps ->
         sizes.filter { fps <= 60 || it == s.resolution || it >= 1080 }.flatMap { size ->
             val (w, h) = videoSize(screenWidth, screenHeight, size, s.direction)
-            codecs.map { VideoSpec(it, w, h, fps, bitrate(s, it, w, h, fps)) }
+            // With fewer frames than the screen shows, some have to be left out again.
+            codecs.map { VideoSpec(it, w, h, fps, bitrate(s, it, w, h, fps), s.everyFrame && fps == s.fps) }
         }
     }
 }
@@ -129,6 +137,10 @@ class SoundPacer(private val sampleRate: Int) {
 
     private companion object { const val TOLERANCE_MS = 200 }
 }
+
+/** Frames per second over the whole recording, or null if it is too short to say. */
+fun averageFps(pictures: Int, first: Long, last: Long): Int? =
+    if (pictures < 2 || last - first < 500_000) null else ((pictures - 1) * 1_000_000.0 / (last - first)).roundToInt()
 
 /** Changes the loudness of 16 bit samples without wrapping around when it gets too loud. */
 fun amplify(samples: ShortArray, count: Int, percent: Int) {
