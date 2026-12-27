@@ -95,7 +95,8 @@ class DrawingLayer(private val drawings: List<Drawing>, private val width: Int, 
     private var shown: List<Any?>? = null
     private var bitmap: Bitmap? = null
     private var divide: GlProgram? = null
-    private var divided: Bitmap? = null
+    /** What the texture shows, as in [shown]. */
+    private var divided: List<Any?>? = null
     private var texture = 0
     private var frame = 0
 
@@ -103,14 +104,14 @@ class DrawingLayer(private val drawings: List<Drawing>, private val width: Int, 
 
     override fun getBitmap(presentationTimeUs: Long): Bitmap {
         val now = drawings.map { it.at(presentationTimeUs) }
-        bitmap?.let { if (now == shown) return it }
-        // Always a new bitmap, because the previous one may still be on its way to the graphics chip.
-        return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { b ->
-            val canvas = Canvas(b)
-            drawings.forEachIndexed { i, d -> if (now[i] != null) d.draw(canvas, presentationTimeUs, width.toFloat(), height.toFloat()) }
-            shown = now
-            bitmap = b
-        }
+        val b = bitmap ?: Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { bitmap = it }
+        if (now == shown) return b
+        // Always the same bitmap, because a new one for each picture of an animation would fill the phone's memory. Media3 sees that it was drawn on.
+        b.eraseColor(0)
+        val canvas = Canvas(b)
+        drawings.forEachIndexed { i, d -> if (now[i] != null) d.draw(canvas, presentationTimeUs, width.toFloat(), height.toFloat()) }
+        shown = now
+        return b
     }
 
     /**
@@ -119,7 +120,7 @@ class DrawingLayer(private val drawings: List<Drawing>, private val width: Int, 
      */
     override fun getTextureId(presentationTimeUs: Long): Int {
         val from = super.getTextureId(presentationTimeUs)
-        if (divided === bitmap) return texture
+        if (divided != null && divided === shown) return texture
         try {
             // Media3 is in the middle of drawing, so everything has to be left as it was.
             val before = IntArray(6)
@@ -136,7 +137,7 @@ class DrawingLayer(private val drawings: List<Drawing>, private val width: Int, 
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, before[1])
             GLES20.glViewport(before[2], before[3], before[4], before[5])
             GLES20.glUseProgram(before[0])
-            divided = bitmap
+            divided = shown
         } catch (e: GlUtil.GlException) { throw VideoFrameProcessingException(e, presentationTimeUs) }
         return texture
     }
