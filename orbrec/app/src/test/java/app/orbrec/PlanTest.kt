@@ -6,6 +6,7 @@ import app.orbrec.rec.SoundPacer
 import app.orbrec.rec.VideoSpec
 import app.orbrec.rec.amplify
 import app.orbrec.rec.averageFps
+import app.orbrec.rec.FrameSmoother
 import app.orbrec.rec.videoSize
 import app.orbrec.rec.videoSpecs
 import app.orbrec.rec.rateToHold
@@ -18,6 +19,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDateTime
+import kotlin.math.abs
 
 class PlanTest {
     @Test fun sizesKeepTheShapeOfTheScreen() {
@@ -64,13 +66,52 @@ class PlanTest {
 
     @Test fun screenKeepsItsRate() {
         val follow = videoSpecs(Settings(fps = 0).resolved(144), 1080, 2400)[0]
-        assertEquals("stays where the game had it", 120, rateToHold(follow, 120))
-        assertEquals(null, rateToHold(follow, 60))
-        assertEquals(120, rateToHold(videoSpecs(Settings(fps = 120), 1080, 2400)[0], 60))
-        assertEquals(null, rateToHold(videoSpecs(Settings(fps = 60), 1080, 2400)[0], 144))
+        val all = listOf(60, 90, 120, 144)
+        fun fixed(fps: Int) = videoSpecs(Settings(fps = fps), 1080, 2400)[0]
+        assertEquals("stays where the game had it", 120, rateToHold(follow, 120, all))
+        assertEquals("60 may only mean that nothing moved", 144, rateToHold(follow, 60, all))
+        assertEquals(null, rateToHold(follow, 60, listOf(60)))
+        assertEquals(120, rateToHold(fixed(120), 60, all))
+        assertEquals("60 doesn't fit into 144", 120, rateToHold(fixed(60), 144, all))
+        assertEquals(null, rateToHold(fixed(60), 60, all))
+        assertEquals(90, rateToHold(fixed(90), 144, all))
+        assertEquals(144, rateToHold(fixed(120), 60, listOf(60, 144)))
         assertEquals("118 fps on average, screen at 120 Hz", resultText(118, 120, 120))
         assertEquals("70 fps on average, screen at 60 to 144 Hz", resultText(70, 60, 144))
         assertEquals(null, resultText(null, 60, 60))
+    }
+
+    /** Plays pictures of a screen through the smoother and gives the times between them, in milliseconds. */
+    private fun gaps(realRate: Double, toldRate: Int, wobbleUs: Int, shown: (Int) -> Boolean = { true }): List<Double> {
+        val random = java.util.Random(1)
+        val smoother = FrameSmoother()
+        return (0 until 1200).filter(shown).map { i ->
+            smoother.smooth((1_000_000 + i * 1_000_000 / realRate + random.nextInt(2 * wobbleUs + 1) - wobbleUs).toLong(), 1_000_000.0 / toldRate)
+        }.drop(100).zipWithNext { a, b -> (b - a) / 1000.0 }
+    }
+
+    @Test fun wobblyPicturesBecomeEven() {
+        val even = gaps(119.9, 120, 2500)
+        assertTrue("${even.min()} to ${even.max()}", even.min() > 7.6 && even.max() < 9.1)
+    }
+
+    @Test fun missingPicturesKeepTheirGap() {
+        // A game with 120 on a 144 Hz screen: every sixth picture is left out.
+        val g = gaps(144.0, 144, 1000) { it % 6 != 5 }
+        assertTrue(g.all { abs(it - 6.94) < .5 || abs(it - 13.89) < .5 })
+    }
+
+    @Test fun wrongScreenRateDoesNoHarm() {
+        val g = gaps(90.0, 120, 300)
+        assertTrue("${g.min()} to ${g.max()}", g.drop(100).all { abs(it - 11.1) < 1 })
+    }
+
+    @Test fun timeNeverRunsAway() {
+        val s = FrameSmoother()
+        var t = 0L
+        repeat(20_000) { t += 8_350; val out = s.smooth(t, 1_000_000.0 / 120); assertTrue(abs(out - t) < 5_000) }
+        t += 3_000_000
+        assertEquals("a break starts afresh", t, s.smooth(t, 1_000_000.0 / 120))
     }
 
     @Test fun maxOverrulesTheOtherChoices() {

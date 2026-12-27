@@ -24,7 +24,7 @@ object Encoders {
         videoSpecs(s, screenWidth, screenHeight).firstOrNull { spec -> forSpec(spec).any { it.can(spec) } }
 
     /** The first encoder that starts. Ones the phone doesn't promise to manage are the last resort. */
-    fun open(s: Settings, screenWidth: Int, screenHeight: Int): Pair<MediaCodec, VideoSpec> {
+    fun open(s: Settings, screenWidth: Int, screenHeight: Int, screenRates: List<Int>): Pair<MediaCodec, VideoSpec> {
         val specs = videoSpecs(s, screenWidth, screenHeight).flatMap { spec -> forSpec(spec).map { it to spec } }
         val (promised, rest) = specs.partition { (info, spec) -> info.can(spec) }
         var last: Exception? = null
@@ -32,7 +32,7 @@ object Encoders {
             var codec: MediaCodec? = null
             try {
                 codec = MediaCodec.createByCodecName(info.name)
-                codec.configure(format(info, spec), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                codec.configure(format(info, spec, spec.fps in screenRates && spec.fps > 60), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
                 return codec to spec
             } catch (e: Exception) {
                 last = e
@@ -42,7 +42,7 @@ object Encoders {
         throw IllegalStateException("No video encoder on this phone could be started", last)
     }
 
-    private fun format(info: MediaCodecInfo, spec: VideoSpec): MediaFormat {
+    private fun format(info: MediaCodecInfo, spec: VideoSpec, screenHasRate: Boolean): MediaFormat {
         val caps = info.getCapabilitiesForType(spec.codec.mime)
         return MediaFormat.createVideoFormat(spec.codec.mime, spec.width, spec.height).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
@@ -50,7 +50,8 @@ object Encoders {
             setInteger(MediaFormat.KEY_FRAME_RATE, spec.fps)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
             // Screens run at 90 or 120 Hz; this keeps the video at the chosen rate by leaving out pictures.
-            if (!spec.everyFrame) setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, spec.fps.toFloat())
+            // Where the screen is asked for exactly that rate, it would only drop good ones that come a bit early.
+            if (!spec.everyFrame && !screenHasRate) setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, spec.fps.toFloat())
             // Tells the encoder chip to run fast enough; many assume 30 or 60.
             if (spec.fps > 60) setInteger(MediaFormat.KEY_OPERATING_RATE, spec.fps)
             // A still screen sends no pictures, so the last one is repeated.
