@@ -1,6 +1,7 @@
 package app.truecut
 
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import kotlin.math.abs
 import java.nio.ByteOrder
 import app.truecut.media.Pictures
@@ -323,6 +324,29 @@ class ExportTest {
             }
         }
         assertTrue(found.toString(), "Exception" !in found)
+    }
+
+    /** From the gallery like in the app, not from a file. Such videos lost their sound or could not be exported at all. */
+    @Test fun galleryVideosAreCopiedWhole() {
+        uri("chunks.mp4")
+        val (u, to) = Library.create(app, "chunks")
+        ParcelFileDescriptor.AutoCloseOutputStream(to).use { o -> File(app.filesDir, "chunks.mp4").inputStream().use { it.copyTo(o) } }
+        Library.publish(app, u)
+        try {
+            val m = Probe.read(app, u.toString()).facts
+            for (start in listOf(0L, 1_000_000L)) {
+                val done = runBlocking { Exporter(app).export(Project(1, "", clips = listOf(Clip(1, u.toString(), start, m.length))), Settings()) {} }
+                val file = File(out, "gallery.mp4")
+                app.contentResolver.openInputStream(done.uri)!!.use { i -> file.outputStream().use { i.copyTo(it) } }
+                app.contentResolver.delete(done.uri, null, null)
+                assertEquals(Heard.YES, done.hearing)
+                assertEquals(Way.COPY to Way.COPY, done.plan.picture to done.plan.sound)
+                assertEquals((m.length - start) / 1e6, done.facts.length / 1e6, .1)
+                val loud = loudness(file, 6)
+                Log.i("SOUND", "gallery $start $loud")
+                assertTrue(loud.toString(), loud.all { it > 1000 })
+            }
+        } finally { app.contentResolver.delete(u, null, null) }
     }
 
     /** Black before and after a video, next to which nothing else is seen, not even with white bars. */
